@@ -7,6 +7,7 @@ import { routePath, urlFor, brand, api, cardCode, loader, csvRows, day, e, fullN
 import { renderReset } from "./reset.js";
 import { editReason, manualArrival, renderLive, startNotifications } from "./live.js";
 import { renderConnection, renderDevices, renderSecurity, securityAlerts } from "./account.js";
+import { qrSvg } from "./qr.js";
 
 const app = document.querySelector("#app");
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -316,7 +317,7 @@ function kiosk() {
         syncMode();
       }
       if($("#second-hour").hidden) two.checked=false;
-      const text=!settings.activated ? "Ce poste doit être activé par le personnel du CDI."
+      const text=!settings.activated ? (settings.link_invalid ? "Ce lien de borne a été révoqué ou n’est plus valide. Demandez un nouveau lien au personnel du CDI." : "Ce poste doit être activé par le personnel du CDI.")
         : !settings.open ? settings.reason : settings.message || "";
       if($("#kiosk-state").textContent!==text) $("#kiosk-state").textContent=text;
       $("#kiosk-state").dataset.tone=!settings.activated||!settings.open?"warning":"info";
@@ -1053,6 +1054,33 @@ function dialogForm(title, fields, submitText, save, options = {}) {
   options.ready?.(form);
   dialog.showModal();
 }
+// Lien de borne permanent : affiché une seule fois (seule son empreinte est conservée), à copier ou scanner.
+function showDeviceLink(result) {
+  const dialog = $("#dialog");
+  const url = new URL(urlFor("/borne"), location.href);
+  url.searchParams.set("cle", result.key);
+  const link = url.href;
+  setTimeout(() => {
+    dialog.classList.remove("dialog-wide");
+    dialog.innerHTML = `<div class="dialog-inner"><div class="dialog-header"><h2 id="dialog-title">Lien de borne</h2>
+      <button class="dialog-close" type="button" data-close aria-label="Fermer">${icon("close")}</button></div>
+      <div class="stack"><p>Indiquez cette adresse comme page de démarrage de la borne${result.label ? ` <strong>${e(result.label)}</strong>` : ""} dans KioskOS (ou tout autre navigateur kiosque). Elle reste valable jusqu’à sa révocation dans <b>Postes de borne</b>.</p>
+      <div class="qr-box">${qrSvg(link, "QR code du lien de borne")}
+        <div><label class="field"><span>Adresse de la borne</span><input class="device-link" readonly value="${e(link)}" aria-label="Adresse de la borne"></label>
+        ${button("Copier le lien", "copy", "data-copy", "secondary")}</div></div>
+      ${notice("Ce lien ne sera plus affiché : copiez-le maintenant. Il donne accès au pointage, comme une borne activée : ne le diffusez pas aux élèves.", "warning", "warning")}
+      <div class="form-actions">${button("Terminé", "check", "data-close", "primary")}</div></div></div>`;
+    const field = $(".device-link", dialog);
+    field.addEventListener("focus", () => field.select());
+    $("[data-copy]", dialog).addEventListener("click", async (event) => {
+      const target = event.currentTarget;
+      try { await navigator.clipboard.writeText(link); target.innerHTML = icon("check") + " Copié"; }
+      catch { field.focus(); field.select(); toast("Copiez le lien sélectionné avec Ctrl + C.", "error"); }
+    });
+    for (const node of $$("[data-close]", dialog)) node.addEventListener("click", () => { dialog.close(); render(); });
+    dialog.showModal();
+  });
+}
 // Code d’activation affiché en grand avec le temps restant ; il ne pourra plus être réaffiché ensuite.
 function showDeviceCode(result) {
   const dialog = $("#dialog");
@@ -1247,6 +1275,13 @@ function actionHandler(event) {
       <label class="field"><span>Nom du poste <small>facultatif</small></span><input name="label" maxlength="60" placeholder="Ex. Borne accueil du CDI" autocomplete="off"></label>`,"Générer le code",async(form)=>{
       showDeviceCode(await gestion("borne/code","POST",{label:form.elements.label.value}));
       return "Code d’activation généré.";
+    },{refresh:()=>{}});
+  }
+  if (action==="device-link" && can("borne")) {
+    dialogForm("Lien de borne",`<p>Générez une <strong>adresse unique et permanente</strong> pour une borne en mode kiosque (KioskOS…) qui efface ses cookies à chaque démarrage : indiquez-la comme page d’accueil, la borne s’ouvre activée à chaque fois.</p>
+      <label class="field"><span>Nom du poste <small>facultatif</small></span><input name="label" maxlength="60" placeholder="Ex. Borne accueil du CDI" autocomplete="off"></label>`,"Générer le lien",async(form)=>{
+      showDeviceLink(await gestion("borne/lien","POST",{label:form.elements.label.value}));
+      return "Lien de borne généré.";
     },{refresh:()=>{}});
   }
   if (action==="revoke-devices" && can("borne")) confirmDialog("Révoquer les activations","Les postes concernés devront être réactivés.","Révoquer",()=>gestion("borne/activation","DELETE"),"Activations révoquées.");

@@ -31,6 +31,11 @@ function touchDevice(Store $db, array $device, int $clock): ?int
     if ((int) $device['last_seen'] > $clock - 60_000) {
         return null;
     }
+    // Lien permanent : aucune échéance à prolonger, seule la dernière activité est notée.
+    if ((int) ($device['link'] ?? 0) === 1) {
+        $db->run('UPDATE kiosk_devices SET last_seen=? WHERE token=?', $clock, $device['token']);
+        return null;
+    }
     $settings = deviceSettings($db);
     $next = deviceExpiry($settings, $clock);
     $renew = $settings['renew'] && $settings['duration'] !== 'annee' && $next - (int) $device['expires_at'] > 3_600_000;
@@ -68,9 +73,18 @@ function activationCode(mixed $value): string
     return '';
 }
 
+/** Lien de borne permanent : clé envoyée dans l'en-tête X-CDI-Borne, sans échéance (31/12/9999) jusqu'à révocation. */
+const KIOSK_LINK_EXPIRY = 253_402_300_799_000;
+
+function kioskKeyHeader(): string
+{
+    $key = $_SERVER['HTTP_X_CDI_BORNE'] ?? '';
+    return is_string($key) && preg_match('/^[a-f0-9]{64}$/D', $key) ? $key : '';
+}
+
 function devicesResource(Store $db, string $path, string $method, array $me, int $clock): ?array
 {
-    if (!str_starts_with($path, '/api/gestion/borne/postes') && $path !== '/api/gestion/borne/code') {
+    if (!str_starts_with($path, '/api/gestion/borne/postes') && $path !== '/api/gestion/borne/code' && $path !== '/api/gestion/borne/lien') {
         return null;
     }
     need($me, 'borne');
@@ -84,6 +98,15 @@ function devicesResource(Store $db, string $path, string $method, array $me, int
         audit($db, $me, 'confidentialite', 'Création d’un code d’activation de borne', $label ?: 'Borne', null, null);
         return ['code' => $code, 'label' => $label, 'expires_at' => $expires];
     }
+    if ($path === '/api/gestion/borne/lien' && $method === 'POST') {
+        $data = ($_SERVER['CONTENT_TYPE'] ?? '') !== '' ? requestData() : [];
+        $label = mb_substr(clean($data['label'] ?? null), 0, 60, 'UTF-8');
+        $key = bin2hex(random_bytes(32));
+        $db->run('INSERT INTO kiosk_devices (token,account_id,expires_at,label,created_at,last_seen,agent,address,link) VALUES (?,?,?,?,?,?,?,?,1)',
+            hash('sha256', $key), $me['id'], KIOSK_LINK_EXPIRY, $label, $clock, 0, 'Lien permanent', '');
+        audit($db, $me, 'confidentialite', 'Création d’un lien de borne', $label ?: 'Borne', null, null);
+        return ['key' => $key, 'label' => $label];
+    }
     if ($path === '/api/gestion/borne/code' && $method === 'DELETE') {
         $db->run('DELETE FROM kiosk_codes WHERE account_id=?', $me['id']);
         return ['ok' => true];
@@ -91,12 +114,13 @@ function devicesResource(Store $db, string $path, string $method, array $me, int
     $token = $_COOKIE['cdi_device'] ?? '';
     $current = is_string($token) && preg_match('/^[a-f0-9]{64}$/D', $token) ? substr(hash('sha256', $token), 0, 16) : '';
     if ($path === '/api/gestion/borne/postes' && $method === 'GET') {
-        $sql = 'SELECT substr(k.token,1,16) AS id,k.label,k.created_at,k.last_seen,k.expires_at,k.agent,k.address,a.name AS activated_by,k.account_id
+        $sql = 'SELECT substr(k.token,1,16) AS id,k.link,k.label,k.created_at,k.last_seen,k.expires_at,k.agent,k.address,a.name AS activated_by,k.account_id
             FROM kiosk_devices k JOIN accounts a ON a.id=k.account_id WHERE k.expires_at>?' . ($me['admin'] ? '' : ' AND k.account_id=?')
             . ' ORDER BY k.last_seen DESC,k.created_at DESC';
         $rows = $me['admin'] ? $db->all($sql, $clock) : $db->all($sql, $clock, $me['id']);
         return ['settings' => deviceSettings($db), 'rows' => array_map(static function (array $row) use ($current, $me): array {
             $own = $row['account_id'] === $me['id'];
+            $row['link'] = (int) $row['link'] === 1;
             unset($row['account_id']);
             return $row + ['current' => $row['id'] === $current, 'own' => $own];
         }, $rows)];

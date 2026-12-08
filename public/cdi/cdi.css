@@ -679,6 +679,7 @@ button.cal-slot{cursor:grab}button.cal-slot:active{cursor:grabbing}button.cal-sl
   padding:18px 12px;border:1px dashed var(--line);border-radius:12px;background:var(--canvas);color:var(--ink)}
 .device-code.is-expired{opacity:.4;text-decoration:line-through}
 .device-code-timer{text-align:center;margin:0}
+.device-link{width:100%;font:500 .85rem/1.4 ui-monospace,Menlo,Consolas,monospace}
 @media (prefers-reduced-motion:reduce){.borne-card.is-scanning,.borne-idle-hint,.borne-confirm-icon,.borne-news.is-new{animation:none}}
 /* Réglages de l’affichage de la borne (gestion). */
 .display-panel{margin-top:16px}

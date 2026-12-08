@@ -1,5 +1,11 @@
 # Journal des versions
 
+## v1.18.0 · Lien de borne permanent
+
+- **Lien de borne** (page **Postes de borne**, droit « Borne ») : génère une adresse unique et permanente pour une borne en mode kiosque (KioskOS…) qui efface ses cookies à chaque démarrage. Indiquée comme page de démarrage, elle ouvre la borne déjà activée, sans code à ressaisir.
+- Le lien est affiché une seule fois, avec un bouton **Copier** et un QR code. Il n’expire pas et reste valable jusqu’à sa révocation (bouton **Révoquer** du poste, ou **Révoquer tous les postes**). Seule son empreinte est conservée ; sa création est inscrite au journal.
+- Sur la borne, un lien révoqué affiche « Ce lien de borne a été révoqué ou n’est plus valide » ; le code d’activation reste possible. Les postes activés par cookie ou par code fonctionnent comme avant (migration `0016_kiosk_links.sql`).
+
 ## v1.17.0 · Activer une borne avec un code
 
 - **Code d’activation** (page **Postes de borne**, droit « Borne ») : le personnel génère un code à 8 chiffres depuis son ordinateur ou son téléphone et le saisit sur la borne. Idéal pour une borne en mode kiosque, sans accès au navigateur : plus besoin de s’y connecter.
