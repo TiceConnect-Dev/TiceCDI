@@ -27,6 +27,7 @@ const shapes = {
   refresh: '<path d="M20 11a8 8 0 1 0-2 7M20 4v7h-7"/>',
   chart: '<path d="M4 19h16M6 15v-3m4 3V8m4 7V5m4 10V9"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
   previous: '<path d="m15 6-6 6 6 6"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
@@ -101,9 +102,18 @@ export function routePath() {
   return phpEntry ? new URLSearchParams(location.search).get("route") || "/" : location.pathname;
 }
 
+// Lien de borne permanent : clé lue dans l'adresse de la borne (?cle=… ou #cle=…) et envoyée à chaque appel de la borne.
+export function kioskKey() {
+  const hash = new URLSearchParams(location.hash.slice(1)).get("cle");
+  const key = new URLSearchParams(location.search).get("cle") || hash || "";
+  return /^[a-f0-9]{64}$/.test(key) ? key : "";
+}
+
 export async function api(path, method = "GET", data, options = {}) {
   const sendsBody = data !== undefined;
-  const headers = { ...(sendsBody ? { "Content-Type": "application/json" } : {}), ...(options.background ? { "X-CDI-Background": "1" } : {}) };
+  const linkKey = path.startsWith("/borne/") ? kioskKey() : "";
+  const headers = { ...(sendsBody ? { "Content-Type": "application/json" } : {}), ...(options.background ? { "X-CDI-Background": "1" } : {}),
+    ...(linkKey ? { "X-CDI-Borne": linkKey } : {}) };
   const response = await fetch(urlFor("/api" + path), {
     method,
     credentials: "same-origin",

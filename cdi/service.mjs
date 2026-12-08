@@ -4,7 +4,7 @@ import { audit, auditRows } from "./audit.mjs";
 import { agentSummary, consumeSecondFactor, securityApi } from "./security.mjs";
 import { connectionApi, connectionSettings, ssoApi, ssoPublic } from "./connection.mjs";
 import { checkDisplay, displaySettings, kioskToday } from "./display.mjs";
-import { activationCode, cardCode, codeDigest, deviceExpiry, deviceSettings, devicesApi, kioskLabel, rankMatches, searchTokens, touchDevice } from "./devices.mjs";
+import { activationCode, cardCode, codeDigest, deviceExpiry, deviceSettings, devicesApi, kioskKeyHeader, kioskLabel, rankMatches, searchTokens, touchDevice } from "./devices.mjs";
 import { exportBackup, inspectBackup, maxBackupBytes, restoreBackup } from "./backup.mjs";
 import { occupancy, seatsSql } from "./capacity.mjs";
 import { changeCall, changeGroup, finishSession, groups, members, roster, sessionDetail, sessionsList, startSession } from "./school.mjs";
@@ -404,12 +404,16 @@ async function dispatch(request, env, options) {
     return json({...planned,rows:publicPlanning(planned.rows),occupancy:await occupancy(m,clock)});
   }
   if (path.startsWith("/api/borne/")) {
+    // Poste reconnu par son lien permanent (en-tête X-CDI-Borne) ou, à défaut, par le cookie posé à l’activation.
     const token=request.headers.get("cookie")?.match(/(?:^|;\s*)cdi_device=([a-f0-9]{64})(?:;|$)/)?.[1];
-    const key=token ? await digest(token) : "";
-    const device=await m.one(`SELECT k.token,k.expires_at,k.last_seen FROM kiosk_devices k JOIN accounts a ON a.id=k.account_id
-      WHERE k.token=? AND k.expires_at>? AND (a.admin=1 OR EXISTS(SELECT 1 FROM json_each(a.permissions) WHERE value='borne'))`,key,clock);
+    const linkKey=kioskKeyHeader(request);
+    const candidates=[linkKey ? await digest(linkKey) : "",token ? await digest(token) : ""];
+    const device=await m.one(`SELECT k.token,k.expires_at,k.last_seen,k.link FROM kiosk_devices k JOIN accounts a ON a.id=k.account_id
+      WHERE k.token IN (?,?) AND k.expires_at>? AND (a.admin=1 OR EXISTS(SELECT 1 FROM json_each(a.permissions) WHERE value='borne'))
+      ORDER BY k.token=? DESC LIMIT 1`,...candidates,clock,candidates[0]);
+    const key=device?.token ?? "";
     if (method==="GET" && path==="/api/borne/reglages") {
-      if (!device) return json({activated:false});
+      if (!device) return json(linkKey ? {activated:false,link_invalid:true} : {activated:false});
       // Renouvellement automatique : une borne utilisée régulièrement reste activée.
       const renewed=await touchDevice(m,device,clock);
       const closure=kioskClosure(clock);

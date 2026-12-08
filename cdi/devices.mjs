@@ -21,6 +21,8 @@ export async function deviceSettings(m) {
 // Retourne la nouvelle échéance quand le cookie doit être renouvelé.
 export async function touchDevice(m, device, clock) {
   if (device.last_seen > clock - 60_000) return null;
+  // Lien permanent : aucune échéance à prolonger, seule la dernière activité est notée.
+  if (device.link === 1) { await m.run("UPDATE kiosk_devices SET last_seen=? WHERE token=?", clock, device.token); return null; }
   const settings = await deviceSettings(m);
   const next = deviceExpiry(settings, clock);
   const renew = settings.renew && settings.duration !== "annee" && next - device.expires_at > HOUR;
@@ -46,12 +48,17 @@ export function activationCode(value) {
   return [digits(text), digits(text.replace(/-/g, ""))].find((code) => /^[0-9]{8}$/.test(code)) ?? "";
 }
 
-const columns = "substr(k.token,1,16) AS id,k.label,k.created_at,k.last_seen,k.expires_at,k.agent,k.address,a.name AS activated_by,k.account_id";
+// Lien de borne permanent : la clé (64 caractères hexadécimaux) est placée dans l'adresse de la borne et envoyée
+// dans l'en-tête X-CDI-Borne. Elle n'expire pas (échéance fixée au 31/12/9999) et reste valable jusqu'à sa révocation.
+export const LINK_EXPIRY = 253_402_300_799_000;
+export const kioskKeyHeader = (request) => /^[a-f0-9]{64}$/.test(request.headers.get("x-cdi-borne") ?? "") ? request.headers.get("x-cdi-borne") : "";
+
+const columns = "substr(k.token,1,16) AS id,k.link,k.label,k.created_at,k.last_seen,k.expires_at,k.agent,k.address,a.name AS activated_by,k.account_id";
 
 // Routes /api/gestion/borne/postes ; retourne null si la route n'est pas concernée.
 export async function devicesApi(ctx) {
   const { m, request, me, path, method, clock, json, fail, payload, audit, currentDevice } = ctx;
-  if (!path.startsWith("/api/gestion/borne/postes") && path !== "/api/gestion/borne/code") return null;
+  if (!path.startsWith("/api/gestion/borne/postes") && path !== "/api/gestion/borne/code" && path !== "/api/gestion/borne/lien") return null;
   if (!me.admin && !me.rights.includes("borne")) fail(403, "Votre compte ne dispose pas de cet accès.");
   if (path === "/api/gestion/borne/code" && method === "POST") {
     const data = request.headers.get("content-type")?.startsWith("application/json") ? await payload(request) : {};
@@ -64,6 +71,17 @@ export async function devicesApi(ctx) {
     ]);
     return json({ code, label, expires_at:expires });
   }
+  if (path === "/api/gestion/borne/lien" && method === "POST") {
+    const data = request.headers.get("content-type")?.startsWith("application/json") ? await payload(request) : {};
+    const label = String(data.label ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+    const key = [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    await m.batch([
+      m.stmt("INSERT INTO kiosk_devices (token,account_id,expires_at,label,created_at,last_seen,agent,address,link) VALUES (?,?,?,?,?,?,?,?,1)",
+        await sha256(key), me.id, LINK_EXPIRY, label, clock, 0, "Lien permanent", ""),
+      audit(m, me, "confidentialite", "Création d’un lien de borne", label || "Borne", null, null),
+    ]);
+    return json({ key, label });
+  }
   if (path === "/api/gestion/borne/code" && method === "DELETE") {
     await m.run("DELETE FROM kiosk_codes WHERE account_id=?", me.id);
     return json({ ok:true });
@@ -71,7 +89,7 @@ export async function devicesApi(ctx) {
   if (path === "/api/gestion/borne/postes" && method === "GET") {
     const rows = await m.list(`SELECT ${columns} FROM kiosk_devices k JOIN accounts a ON a.id=k.account_id
       WHERE k.expires_at>? ${me.admin ? "" : "AND k.account_id=?"} ORDER BY k.last_seen DESC,k.created_at DESC`, clock, ...(me.admin ? [] : [me.id]));
-    return json({ settings:await deviceSettings(m), rows:rows.map(({ account_id, ...row }) => ({ ...row, current:row.id === currentDevice, own:account_id === me.id })) });
+    return json({ settings:await deviceSettings(m), rows:rows.map(({ account_id, link, ...row }) => ({ ...row, link:link === 1, current:row.id === currentDevice, own:account_id === me.id })) });
   }
   if (path === "/api/gestion/borne/postes" && method === "PATCH") {
     if (!me.admin) fail(403, "Seul un administrateur peut modifier la durée d’activation des postes.");

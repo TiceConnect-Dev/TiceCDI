@@ -528,6 +528,53 @@ async function kioskCodeTest(host) {
   assert.ok(await kiosk([...typed.code].map(char=>azerty[char]).join(""),200));
   db.close();
 }
+// Lien de borne permanent : clé dans l’adresse de la borne, envoyée dans l’en-tête X-CDI-Borne, sans cookie ni échéance.
+async function kioskLinkTest(host) {
+  const db=new DatabaseSync(join(host.data,"cdi.sqlite"));
+  const viewer=await host.login("vie",password);
+  await host.post("/gestion/borne/lien",{},viewer,403);
+  await host.post("/gestion/borne/lien",{},"",401);
+  const kiosk=async(path,key,{method="GET",body,cookie="",expected=200}={})=>{
+    const response=await fetch(host.route("/api"+path),{method,headers:{"Content-Type":"application/json",...(key?{"X-CDI-Borne":key}:{}),...(cookie?{Cookie:cookie}:{})},
+      ...(body===undefined?{}:{body:JSON.stringify(body)})});
+    const payload=await response.json();
+    assert.equal(response.status,expected,host.kind+" lien "+path+" "+JSON.stringify(payload));
+    assert.equal(response.headers.getSetCookie().length,0,"aucun cookie pour un lien de borne");
+    return payload;
+  };
+  const created=await host.post("/gestion/borne/lien",{label:"Borne KioskOS "+host.kind});
+  assert.match(created.key,/^[a-f0-9]{64}$/);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM kiosk_devices WHERE token=?").get(created.key).n,0,"la clé n’est pas stockée en clair");
+  // La page de la borne s’ouvre avec la clé dans l’adresse.
+  const page=await fetch(host.route("/borne?cle="+created.key));
+  assert.equal(page.status,200);
+  // Chaque démarrage (aucun cookie) : la borne est reconnue par sa clé.
+  for(let boot=0;boot<2;boot++) {
+    const state=await kiosk("/borne/reglages",created.key);
+    assert.equal(state.activated,true);
+  }
+  await kiosk("/borne/recherche",created.key,{method:"POST",body:{q:"zz"}});
+  const row=(await host.get("/gestion/borne/postes")).rows.find(item=>item.label==="Borne KioskOS "+host.kind);
+  assert.ok(row && row.link===true && row.last_seen>0 && row.expires_at>Date.now()+50*365*86400000);
+  // Pas d’échéance glissante : l’échéance reste celle du lien.
+  db.prepare("UPDATE kiosk_devices SET last_seen=0 WHERE substr(token,1,16)=?").run(row.id);
+  await kiosk("/borne/reglages",created.key);
+  assert.equal(db.prepare("SELECT expires_at FROM kiosk_devices WHERE substr(token,1,16)=?").get(row.id).expires_at,row.expires_at);
+  // Clé inconnue ou mal formée : poste non activé ; un cookie valide reste accepté à côté d’une clé révoquée.
+  const unknown=await kiosk("/borne/reglages","0".repeat(64));
+  assert.equal(unknown.activated,false); assert.equal(unknown.link_invalid,true);
+  assert.equal((await kiosk("/borne/reglages","pas-une-cle")).activated,false);
+  await kiosk("/borne/entree","0".repeat(64),{method:"POST",body:{code:"CDI0000000000"},expected:403});
+  assert.ok(db.prepare("SELECT count(*) AS n FROM audit_log WHERE action='Création d’un lien de borne'").get().n>=1);
+  // Révocation poste par poste.
+  await host.call("/gestion/borne/postes/"+row.id,{method:"DELETE"});
+  const revoked=await kiosk("/borne/reglages",created.key);
+  assert.equal(revoked.activated,false); assert.equal(revoked.link_invalid,true);
+  const cookie=(await host.call("/gestion/borne/activation",{method:"POST",body:{}})).cookies.find(part=>part.startsWith("cdi_device="));
+  const response=await fetch(host.route("/api/borne/reglages"),{headers:{"X-CDI-Borne":created.key,Cookie:cookie}});
+  assert.equal((await response.json()).activated,true);
+  db.close();
+}
 function weekMonday() {
   const now=new Date(); const day=(now.getUTCDay()+6)%7; now.setUTCDate(now.getUTCDate()-day);
   return now.toISOString().slice(0,10);
@@ -769,6 +816,7 @@ try {
   await accountSecurity(node); await accountSecurity(phpHost);
   await devicesTest(node); await devicesTest(phpHost);
   await kioskCodeTest(node); await kioskCodeTest(phpHost);
+  await kioskLinkTest(node); await kioskLinkTest(phpHost);
   await viewRightsTest(node); await viewRightsTest(phpHost);
   const idp=await identityProvider();
   try { await connectionSettingsTest(node,idp); await connectionSettingsTest(phpHost,idp); } finally { idp.close(); }
@@ -781,7 +829,7 @@ try {
   await recoveryHost.get("/gestion/dossier/"+n.id, recoveryHost.admin,404);
   assert.equal((await recoveryHost.get(n.stats)).visits,6);
   await verifyLayout([node,phpHost]);
-  console.log("OK · Node et PHP HTTP, migration, activation, rôles, échéances, purge et totaux, restauration, notices, licence, logos, en-têtes de sécurité, double authentification, sessions, connexion ENT, règles de connexion, postes de borne, activation par code, recherche par nom, suppression de classe, droits de consultation et d’export.");
+  console.log("OK · Node et PHP HTTP, migration, activation, rôles, échéances, purge et totaux, restauration, notices, licence, logos, en-têtes de sécurité, double authentification, sessions, connexion ENT, règles de connexion, postes de borne, activation par code, lien de borne, recherche par nom, suppression de classe, droits de consultation et d’export.");
 } catch(error){
   console.error(output);
   throw error;

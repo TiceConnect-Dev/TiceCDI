@@ -126,13 +126,18 @@ function publicResource(Store $db, string $path, string $method, int $clock, str
     if (!str_starts_with($path, '/api/borne/')) {
         fail(404, 'Action introuvable.');
     }
+    // Poste reconnu par son lien permanent (en-tête X-CDI-Borne) ou, à défaut, par le cookie posé à l’activation.
     $token = $_COOKIE['cdi_device'] ?? '';
-    $key = is_string($token) && preg_match('/^[a-f0-9]{64}$/D', $token) ? hash('sha256', $token) : '';
-    $device = $db->one("SELECT k.token,k.expires_at,k.last_seen FROM kiosk_devices k JOIN accounts a ON a.id=k.account_id
-        WHERE k.token=? AND k.expires_at>? AND (a.admin=1 OR EXISTS(SELECT 1 FROM json_each(a.permissions) WHERE value='borne'))", $key, $clock);
+    $linkKey = kioskKeyHeader();
+    $linkDigest = $linkKey !== '' ? hash('sha256', $linkKey) : '';
+    $cookieDigest = is_string($token) && preg_match('/^[a-f0-9]{64}$/D', $token) ? hash('sha256', $token) : '';
+    $device = $db->one("SELECT k.token,k.expires_at,k.last_seen,k.link FROM kiosk_devices k JOIN accounts a ON a.id=k.account_id
+        WHERE k.token IN (?,?) AND k.expires_at>? AND (a.admin=1 OR EXISTS(SELECT 1 FROM json_each(a.permissions) WHERE value='borne'))
+        ORDER BY k.token=? DESC LIMIT 1", $linkDigest, $cookieDigest, $clock, $linkDigest);
+    $key = $device['token'] ?? '';
     if ($method === 'GET' && $path === '/api/borne/reglages') {
         if (!$device) {
-            return ['activated' => false];
+            return $linkKey !== '' ? ['activated' => false, 'link_invalid' => true] : ['activated' => false];
         }
         // Renouvellement automatique : une borne utilisée régulièrement reste activée.
         $renewed = touchDevice($db, $device, $clock);

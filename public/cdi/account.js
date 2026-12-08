@@ -224,11 +224,12 @@ export async function renderDevices(target, { section, toast, me, confirmDialog 
   const data = await gestion("borne/postes");
   const reload = () => renderDevices(target, { section, toast, me, confirmDialog });
   const { settings, rows } = data;
-  const expiry = (row) => settings.renew && settings.duration !== "annee"
+  const expiry = (row) => row.link ? "Permanente<small>jusqu’à révocation</small>" : settings.renew && settings.duration !== "annee"
     ? `Renouvelée à l’usage<small>sinon le ${stamp(row.expires_at)}</small>` : stamp(row.expires_at);
   target.innerHTML = section("Postes de borne", "Activez un navigateur dédié au pointage et gérez les postes déjà activés.",
-    button("Code d’activation", "lock", 'data-action="device-code"') + button("Activer ce poste", "scan", 'data-action="activate-device"', "primary")) + `
+    button("Lien de borne", "link", 'data-action="device-link"') + button("Code d’activation", "lock", 'data-action="device-code"') + button("Activer ce poste", "scan", 'data-action="activate-device"', "primary")) + `
     <section class="panel panel-body stack devices-intro">
+      <p><strong>Borne en mode kiosque qui oublie son activation au redémarrage (KioskOS…) ?</strong> Générez un <strong>lien de borne</strong> : une adresse unique et permanente à indiquer comme page de démarrage. La borne s’ouvre activée à chaque démarrage, jusqu’à la révocation du lien.</p>
       <p><strong>Borne sans accès au navigateur ?</strong> Générez un <strong>code d’activation</strong> (8 chiffres, valable 10 minutes, à usage unique) et saisissez-le sur l’écran de la borne non activée.</p>
       <p>Ce navigateur ${rows.some((row) => row.current) ? "<strong>est déjà activé</strong> comme borne." : "n’est pas activé comme borne."}
         Activation valable <strong>${e(durationNames[settings.duration])}</strong>${settings.renew && settings.duration !== "annee" ? ", <strong>renouvelée automatiquement</strong> tant que la borne est utilisée" : ""}.</p>
@@ -242,8 +243,8 @@ export async function renderDevices(target, { section, toast, me, confirmDialog 
     <section class="panel table-panel"><div class="table-top"><h2>${me.admin ? "Postes activés" : "Mes postes activés"}</h2>${pill(rows.length + " poste" + (rows.length > 1 ? "s" : ""))}
       ${rows.length ? button(me.admin ? "Révoquer tous les postes" : "Révoquer mes postes", "lock", 'data-action="revoke-devices"', "danger") : ""}</div>
       ${rows.length ? table(["Poste", "Activé par", "Activé le", "Dernière activité", "Validité", "Action"], rows.map((row) => `<tr>
-        <td><strong>${e(row.label || "Poste sans nom")}</strong><small>${e(row.agent || "Navigateur inconnu")} · ${e(row.address || "—")}${row.current ? " · ce navigateur" : ""}</small></td>
-        <td>${e(row.activated_by)}</td><td>${stamp(row.created_at)}</td><td>${stamp(row.last_seen)}</td><td class="multiline">${expiry(row)}</td>
+        <td><strong>${e(row.label || "Poste sans nom")}</strong><small>${row.link ? "Lien de borne permanent" : `${e(row.agent || "Navigateur inconnu")} · ${e(row.address || "—")}`}${row.current ? " · ce navigateur" : ""}</small></td>
+        <td>${e(row.activated_by)}</td><td>${stamp(row.created_at)}</td><td>${row.last_seen ? stamp(row.last_seen) : "Jamais utilisé"}</td><td class="multiline">${expiry(row)}</td>
         <td>${button("Révoquer", "ban", `data-device="${e(row.id)}" data-label="${e(row.label || "ce poste")}"`, "danger tiny")}</td></tr>`))
         : `<p class="empty-line">Aucun poste activé pour le moment.</p>`}</section>`;
   target.querySelector("#device-settings")?.addEventListener("submit", async (event) => {
