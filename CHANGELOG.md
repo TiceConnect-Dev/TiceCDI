@@ -1,5 +1,11 @@
 # Journal des versions
 
+## v1.19.0 · Accueil sur la connexion et couleurs de borne
+
+- **Accueil** : l’adresse principale ouvre directement la connexion à l’espace personnel (ou la gestion si une session est ouverte). Le bouton « Borne du CDI » disparaît ; la borne reste accessible par `/borne` et par les liens de borne permanents. Un lien « Voir le planning du CDI » apparaît sous la connexion quand le planning public est activé.
+- **Couleur de la borne** (Réglages et horaires → Affichage de la borne) : dix couleurs (bleu par défaut, rose, rouge, vert, jaune, or, orange, violet, turquoise, arc-en-ciel) et **21 journées et campagnes** classées dans l’ordre de l’année scolaire : Septembre en or, Alzheimer, santé mentale, Octobre rose, Non au harcèlement, Novembre bleu, diabète, Orange Day, sida (1er décembre), personnes handicapées, Pièces jaunes, droits des femmes, Mars bleu, eau, Sidaction, autisme, Parcours du cœur, Jour de la Terre, 17 mai, océans, don de sang.
+- La couleur s’applique au fond, à l’écran de repos, à la confirmation et aux accents de la carte (le thème sombre en garde une teinte). Une campagne affiche aussi son nom en haut de la borne et sur l’écran de repos. S’applique en quelques secondes, sans recharger la borne.
+
 ## v1.18.0 · Lien de borne permanent
 
 - **Lien de borne** (page **Postes de borne**, droit « Borne ») : génère une adresse unique et permanente pour une borne en mode kiosque (KioskOS…) qui efface ses cookies à chaque démarrage. Indiquée comme page de démarrage, elle ouvre la borne déjà activée, sans code à ressaisir.

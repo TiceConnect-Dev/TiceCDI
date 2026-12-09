@@ -14,9 +14,13 @@ import { parisClock, presenceDeadline, shiftDay, parisMidnight } from "../cdi/ca
 import { openDatabase } from "../standalone/sqlite.mjs";
 import { maintain } from "../cdi/privacy.mjs";
 import { model } from "../cdi/service.mjs";
-import { csvRows } from "../public/cdi/shared.js";
+import { csvRows, BORNE_COLORS } from "../public/cdi/shared.js";
+import { COLORS } from "../cdi/display.mjs";
 import { totp } from "../cdi/security.mjs";
 
+// Couleurs de borne : même liste côté interface, Node et PHP.
+assert.deepEqual(COLORS,BORNE_COLORS);
+assert.match(readFileSync(new URL("../php/app/devices.php",import.meta.url),"utf8"),new RegExp("const BORNE_COLORS = \\["+BORNE_COLORS.map(id=>`'${id}'`).join(", ")+"\\];"));
 const root=mkdtempSync(join(tmpdir(),"ticecdi-smoke-"));
 const php=process.env.PHP_BIN || "php";
 const secret="Une phrase de test TiceCDI 2026";
@@ -613,10 +617,11 @@ async function devicesTest(host) {
   const kiosk=(path,body)=>fetch(host.route("/api/borne/"+path),{method:"POST",headers:{"Content-Type":"application/json",Cookie:device},body:JSON.stringify(body)});
   // Affichage de la borne : réglages validés et transmis à la borne avec le planning du jour.
   await host.patch("/gestion/borne/affichage",{announcements:[{text:"Test",tone:"rose"}]},host.admin,400);
-  const shown=await host.patch("/gestion/borne/affichage",{announcements:[{text:"  Nouveaux livres  ",tone:"evenement"}],theme:"horaire",idle_delay:120});
-  assert.deepEqual(shown.announcements,[{text:"Nouveaux livres",tone:"evenement"}]); assert.equal(shown.theme,"horaire");
+  await host.patch("/gestion/borne/affichage",{color:"fuchsia"},host.admin,400);
+  const shown=await host.patch("/gestion/borne/affichage",{announcements:[{text:"  Nouveaux livres  ",tone:"evenement"}],theme:"horaire",color:"octobre-rose",idle_delay:120});
+  assert.deepEqual(shown.announcements,[{text:"Nouveaux livres",tone:"evenement"}]); assert.equal(shown.theme,"horaire"); assert.equal(shown.color,"octobre-rose");
   const kioskState=await (await fetch(host.route("/api/borne/reglages"),{headers:{Cookie:device}})).json();
-  assert.equal(kioskState.display.idle_delay,120); assert.ok(Array.isArray(kioskState.today.rows) && Array.isArray(kioskState.today.hours));
+  assert.equal(kioskState.display.idle_delay,120); assert.equal(kioskState.display.color,"octobre-rose"); assert.ok(Array.isArray(kioskState.today.rows) && Array.isArray(kioskState.today.hours));
   let search=await (await kiosk("recherche",{q:"z"})).json();
   assert.equal(search.rows.length,0); assert.equal(search.short,true);
   search=await (await kiosk("recherche",{q:"ze"})).json(); // deux lettres suffisent

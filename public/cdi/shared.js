@@ -248,3 +248,39 @@ export function renderBarcode(value) {
 // Écran de chargement : invisible pendant les 300 premières millisecondes (rien ne clignote si la page arrive vite).
 export const loader = (text = "Chargement…") =>
   `<div class="page-loader" role="status" aria-live="polite"><span class="loader-ring" aria-hidden="true"></span><span>${text}</span></div>`;
+
+// Couleurs de la borne : couleurs simples et journées de campagne (une campagne reprend la palette de sa couleur).
+// Les identifiants sont aussi listés dans cdi/display.mjs et php/app/devices.php (vérifié par le smoke test).
+export const BORNE_PALETTES = [["bleu","Bleu"],["rose","Rose"],["rouge","Rouge"],["vert","Vert"],["jaune","Jaune"],["or","Or"],
+  ["orange","Orange"],["violet","Violet"],["turquoise","Turquoise"],["arc-en-ciel","Arc-en-ciel"]];
+// [identifiant, nom affiché sur la borne, période, palette] — dans l’ordre de l’année scolaire.
+export const BORNE_CAMPAIGNS = [
+  ["septembre-en-or","Septembre en or","Septembre · cancers pédiatriques","or"],
+  ["alzheimer","Journée mondiale Alzheimer","21 septembre","violet"],
+  ["sante-mentale","Journée de la santé mentale","10 octobre","vert"],
+  ["octobre-rose","Octobre rose","Octobre · cancer du sein","rose"],
+  ["harcelement","Non au harcèlement","Début novembre","vert"],
+  ["novembre-bleu","Novembre bleu","Novembre · santé des hommes","bleu"],
+  ["diabete","Journée mondiale du diabète","14 novembre","bleu"],
+  ["orange-day","Orange Day","25 novembre · violences faites aux femmes","orange"],
+  ["sida","Journée mondiale de lutte contre le sida","1er décembre","rouge"],
+  ["handicap","Journée des personnes handicapées","3 décembre","violet"],
+  ["pieces-jaunes","Pièces jaunes","Janvier · février","jaune"],
+  ["droits-femmes","Journée des droits des femmes","8 mars","violet"],
+  ["mars-bleu","Mars bleu","Mars · cancer colorectal","bleu"],
+  ["eau","Journée mondiale de l’eau","22 mars","turquoise"],
+  ["sidaction","Sidaction","Printemps","rouge"],
+  ["autisme","Journée de l’autisme","2 avril","bleu"],
+  ["parcours-coeur","Parcours du cœur","Printemps","rouge"],
+  ["terre","Jour de la Terre","22 avril","vert"],
+  ["homophobie","Contre l’homophobie et la transphobie","17 mai","arc-en-ciel"],
+  ["oceans","Journée des océans","8 juin","turquoise"],
+  ["don-du-sang","Journée du don de sang","14 juin","rouge"],
+];
+export const BORNE_COLORS = [...BORNE_PALETTES.map(([id]) => id), ...BORNE_CAMPAIGNS.map(([id]) => id)];
+// Palette et nom de campagne d’un réglage `color` (couleur inconnue : bleu).
+export function borneColor(id) {
+  const campaign = BORNE_CAMPAIGNS.find(([key]) => key === id);
+  if (campaign) return { palette:campaign[3], campaign:campaign[1] };
+  return { palette:BORNE_PALETTES.some(([key]) => key === id) ? id : "bleu", campaign:"" };
+}

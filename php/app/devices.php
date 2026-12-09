@@ -252,10 +252,13 @@ function cardCode(mixed $value): string
     return preg_match('/^[0-9A-F]{10}$/D', $body) ? 'CDI' . $body : '';
 }
 
+/** Couleurs de la borne (v1.19) : couleurs simples puis journées de campagne, comme cdi/display.mjs. */
+const BORNE_COLORS = ['bleu', 'rose', 'rouge', 'vert', 'jaune', 'or', 'orange', 'violet', 'turquoise', 'arc-en-ciel', 'septembre-en-or', 'alzheimer', 'sante-mentale', 'octobre-rose', 'harcelement', 'novembre-bleu', 'diabete', 'orange-day', 'sida', 'handicap', 'pieces-jaunes', 'droits-femmes', 'mars-bleu', 'eau', 'sidaction', 'autisme', 'parcours-coeur', 'terre', 'homophobie', 'oceans', 'don-du-sang'];
+
 /** Affichage de la borne (v1.13) : réglages visuels validés. Même règle que cdi/display.mjs. */
 const DISPLAY_DEFAULTS = ['show_places' => true, 'show_planning' => true, 'scan_animation' => true, 'confirm_seconds' => 4,
     'announcements' => [], 'rules' => ['Travail calme et respect de chacun', 'Ni nourriture ni boisson', 'Téléphone rangé'],
-    'idle_enabled' => true, 'idle_delay' => 60, 'theme' => 'clair', 'dark_from' => 17, 'dark_to' => 8];
+    'idle_enabled' => true, 'idle_delay' => 60, 'theme' => 'clair', 'color' => 'bleu', 'dark_from' => 17, 'dark_to' => 8];
 
 function displayText(mixed $value, int $limit): string
 {
@@ -290,6 +293,12 @@ function checkDisplay(mixed $data): array
             fail(400, 'Choisissez un thème.');
         }
         $out['theme'] = $data['theme'];
+    }
+    if (array_key_exists('color', $data)) {
+        if (!in_array($data['color'], BORNE_COLORS, true)) {
+            fail(400, 'Choisissez une couleur de borne.');
+        }
+        $out['color'] = $data['color'];
     }
     if (array_key_exists('announcements', $data)) {
         if (!is_array($data['announcements']) || count($data['announcements']) > 6) {

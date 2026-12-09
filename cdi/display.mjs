@@ -5,10 +5,12 @@ import { publicPlanning } from "./privacy.mjs";
 
 export const TONES = ["info", "succes", "attention", "alerte", "evenement"];
 export const THEMES = ["clair", "sombre", "horaire"];
+// Couleur de la borne : couleurs simples puis journées de campagne (détail dans public/cdi/shared.js).
+export const COLORS = ["bleu", "rose", "rouge", "vert", "jaune", "or", "orange", "violet", "turquoise", "arc-en-ciel", "septembre-en-or", "alzheimer", "sante-mentale", "octobre-rose", "harcelement", "novembre-bleu", "diabete", "orange-day", "sida", "handicap", "pieces-jaunes", "droits-femmes", "mars-bleu", "eau", "sidaction", "autisme", "parcours-coeur", "terre", "homophobie", "oceans", "don-du-sang"];
 export const DISPLAY_DEFAULTS = {
   show_places:true, show_planning:true, scan_animation:true, confirm_seconds:4,
   announcements:[], rules:["Travail calme et respect de chacun", "Ni nourriture ni boisson", "Téléphone rangé"],
-  idle_enabled:true, idle_delay:60, theme:"clair", dark_from:17, dark_to:8,
+  idle_enabled:true, idle_delay:60, theme:"clair", color:"bleu", dark_from:17, dark_to:8,
 };
 const text = (value, limit) => typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, limit) : "";
 
@@ -30,6 +32,7 @@ export function checkDisplay(data, fail) {
   integer("dark_from", 0, 23, "Choisissez une heure de début du thème sombre.");
   integer("dark_to", 0, 23, "Choisissez une heure de fin du thème sombre.");
   if (data.theme !== undefined) { if (!THEMES.includes(data.theme)) fail(400, "Choisissez un thème."); out.theme = data.theme; }
+  if (data.color !== undefined) { if (!COLORS.includes(data.color)) fail(400, "Choisissez une couleur de borne."); out.color = data.color; }
   if (data.announcements !== undefined) {
     if (!Array.isArray(data.announcements) || data.announcements.length > 6) fail(400, "Six annonces au maximum.");
     out.announcements = data.announcements.map((item) => {
