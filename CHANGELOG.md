@@ -3,7 +3,8 @@
 ## v1.19.0 · Accueil sur la connexion et couleurs de borne
 
 - **Accueil** : l’adresse principale ouvre directement la connexion à l’espace personnel (ou la gestion si une session est ouverte). Le bouton « Borne du CDI » disparaît ; la borne reste accessible par `/borne` et par les liens de borne permanents. Un lien « Voir le planning du CDI » apparaît sous la connexion quand le planning public est activé.
-- **Couleur de la borne** (Réglages et horaires → Affichage de la borne) : bleu (par défaut), rose (Octobre rose), rouge (Parcours du cœur), vert (non au harcèlement), jaune (Pièces jaunes), orange (Orange Day), violet (8 mars), turquoise (développement durable) ou arc-en-ciel (17 mai). Elle colore le fond, l’écran de repos, la confirmation et les accents de la carte ; le thème sombre en garde une teinte. S’applique en quelques secondes, sans recharger la borne.
+- **Couleur de la borne** (Réglages et horaires → Affichage de la borne) : dix couleurs (bleu par défaut, rose, rouge, vert, jaune, or, orange, violet, turquoise, arc-en-ciel) et **21 journées et campagnes** classées dans l’ordre de l’année scolaire : Septembre en or, Alzheimer, santé mentale, Octobre rose, Non au harcèlement, Novembre bleu, diabète, Orange Day, sida (1er décembre), personnes handicapées, Pièces jaunes, droits des femmes, Mars bleu, eau, Sidaction, autisme, Parcours du cœur, Jour de la Terre, 17 mai, océans, don de sang.
+- La couleur s’applique au fond, à l’écran de repos, à la confirmation et aux accents de la carte (le thème sombre en garde une teinte). Une campagne affiche aussi son nom en haut de la borne et sur l’écran de repos. S’applique en quelques secondes, sans recharger la borne.
 
 ## v1.18.0 · Lien de borne permanent
 

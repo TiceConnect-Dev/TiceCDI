@@ -53,7 +53,7 @@ Dans le planning, chaque créneau porte la case **Accepter les élèves au CDI p
 
 ### Affichage de la borne
 
-Dans **Réglages et horaires → Affichage de la borne** : places libres en grand (avec une capacité renseignée), planning du jour, animation de lecture, durée de la confirmation plein écran, annonces en couleur (six au maximum, à tour de rôle), règles du CDI (une par ligne), écran de repos (délai de 30 secondes à 10 minutes) thème (clair, sombre ou sombre entre deux heures) et **couleur de la borne** (bleu, rose, rouge, vert, jaune, orange, violet, turquoise ou arc-en-ciel, par exemple pour Octobre rose ou le Parcours du cœur ; le thème sombre en garde une teinte). Les changements s’appliquent sur la borne en quelques secondes, sans la recharger.
+Dans **Réglages et horaires → Affichage de la borne** : places libres en grand (avec une capacité renseignée), planning du jour, animation de lecture, durée de la confirmation plein écran, annonces en couleur (six au maximum, à tour de rôle), règles du CDI (une par ligne), écran de repos (délai de 30 secondes à 10 minutes) thème (clair, sombre ou sombre entre deux heures) et **couleur de la borne** : une couleur simple ou une journée de campagne (Octobre rose, Non au harcèlement, Parcours du cœur, Sidaction, Mars bleu, Pièces jaunes…), dont le nom s’affiche alors en haut de la borne et sur l’écran de repos ; le thème sombre en garde une teinte. Les changements s’appliquent sur la borne en quelques secondes, sans la recharger.
 
 ### Installer la borne comme application
 

@@ -2,7 +2,7 @@ import { renderPrivacy, renderNotice, renderDossier } from "./privacy.js";
 import { renderBackup, renderGroups, renderJournal, renderSessions, renderYears, startCall } from "./school.js";
 import { renderPlanning, renderScreen } from "./schedule.js";
 import { openingForm, renderStatistics } from "./attendance.js";
-import { siecleRows } from "./shared.js";
+import { siecleRows, BORNE_PALETTES, BORNE_CAMPAIGNS, borneColor } from "./shared.js";
 import { routePath, urlFor, brand, api, cardCode, loader, csvRows, day, e, fullName, icon, notice, renderBarcode, time, today, themeButton } from "./shared.js";
 import { renderReset } from "./reset.js";
 import { editReason, manualArrival, renderLive, startNotifications } from "./live.js";
@@ -36,6 +36,7 @@ function kiosk() {
   app.innerHTML=`<div class="borne" id="main">
     <header class="borne-top">
       <div class="borne-brand">${brand(true)}<div><b>CDI</b><span>Centre de documentation et d’information</span></div></div>
+      <p class="borne-campaign" id="borne-campaign" hidden></p>
       <div class="borne-clock"><time id="borne-time"></time><span id="borne-date"></span></div>
     </header>
     <main class="borne-stage">
@@ -87,7 +88,9 @@ function kiosk() {
     const {theme,dark_from:from,dark_to:to}=display;
     const dark=theme==="sombre" || (theme==="horaire" && (from===to ? false : from<to ? hour>=from && hour<to : hour>=from || hour<to));
     root.classList.toggle("borne-dark",dark);
-    if(root.dataset.color!==(display.color||"bleu")) root.dataset.color=display.color||"bleu";
+    const {palette,campaign}=borneColor(display.color);
+    if(root.dataset.color!==palette) root.dataset.color=palette;
+    for(const id of ["borne-campaign","idle-campaign"]) { const node=$("#"+id); if(node && node.textContent!==campaign) { node.textContent=campaign; node.hidden=!campaign; } }
   }
   const form=$("#entry-form"), input=$("#entry-input"), two=$("#two-hours"), message=$("#entry-message");
   const results=$("#name-results");
@@ -249,12 +252,13 @@ function kiosk() {
   let idleTimer;
   function renderIdle() {
     $("#borne-idle").innerHTML=`<div class="borne-idle-box">
+      <p class="borne-campaign" id="idle-campaign" hidden></p>
       <time id="idle-time"></time><span class="borne-idle-date" id="idle-date"></span>
       <p class="borne-idle-state" id="idle-state"></p><p class="borne-idle-reason" id="idle-reason" hidden></p>
       <div class="borne-news" id="idle-news" hidden></div>
       <ul class="borne-rules" id="idle-rules"></ul>
       <p class="borne-idle-hint">${icon("scan")} Touche l’écran ou scanne ta carte</p></div>`;
-    updateIdle();
+    applyTheme(); updateIdle();
   }
   // Mise à jour sans reconstruire l’écran : seuls les textes qui changent sont remplacés.
   function updateIdle() {
@@ -835,10 +839,10 @@ const announceRow = (item = { text:"", tone:"info" }) => `<div class="announce-r
   <input class="input" name="announce-text" maxlength="160" value="${e(item.text)}" placeholder="Ex. Nouveaux mangas au rayon BD" aria-label="Texte de l’annonce">
   <select class="input" name="announce-tone" aria-label="Couleur de l’annonce">${tones.map(([value,label]) => `<option value="${value}" ${item.tone===value?"selected":""}>${label}</option>`).join("")}</select>
   ${button("Retirer","trash",'data-remove-announce',"secondary tiny")}</div>`;
-// Couleurs de la borne : fond, écran de repos et accents de la carte (campagnes de sensibilisation).
-const borneColors = [["bleu","Bleu","Sidaction · couleur par défaut"],["rose","Rose","Octobre rose"],["rouge","Rouge","Parcours du cœur"],
-  ["vert","Vert","Non au harcèlement"],["jaune","Jaune","Pièces jaunes"],["orange","Orange","Orange Day · violences faites aux femmes"],
-  ["violet","Violet","8 mars · droits des femmes"],["turquoise","Turquoise","Semaine du développement durable"],["arc-en-ciel","Arc-en-ciel","17 mai · contre l’homophobie"]];
+// Choix de la couleur de la borne : couleurs simples puis journées de campagne.
+const colorChoice = (value, label, detail, palette, current) => `<label class="color-choice">
+  <input type="radio" name="color" value="${value}" ${current===value?"checked":""}><span class="borne-swatch borne-color-${palette}" aria-hidden="true"></span>
+  <span><b>${e(label)}</b>${detail?`<small>${e(detail)}</small>`:""}</span></label>`;
 function displayPanel(d) {
   const hours = (selected) => Array.from({ length:24 }, (_, h) => `<option value="${h}" ${h===selected?"selected":""}>${h} h</option>`).join("");
   const delays = [[30,"30 secondes"],[60,"1 minute"],[120,"2 minutes"],[300,"5 minutes"],[600,"10 minutes"]];
@@ -863,10 +867,12 @@ function displayPanel(d) {
         </fieldset>
       </div>
       <fieldset class="settings-options"><legend>Couleur de la borne</legend>
-        <p class="hint">Change le fond de la borne et de l’écran de repos, par exemple pour une campagne de sensibilisation. Le thème sombre en garde une teinte.</p>
-        <div class="color-grid" role="radiogroup" aria-label="Couleur de la borne">${borneColors.map(([value,label,event]) => `<label class="color-choice">
-          <input type="radio" name="color" value="${value}" ${(d.color ?? "bleu")===value?"checked":""}><span class="borne-swatch borne-color-${value}" aria-hidden="true"></span>
-          <span><b>${label}</b><small>${event}</small></span></label>`).join("")}</div>
+        <p class="hint">Change le fond de la borne, de l’écran de repos et de la confirmation. Le thème sombre en garde une teinte.</p>
+        <h3 class="color-group">Couleurs</h3>
+        <div class="color-grid color-grid-small" role="radiogroup" aria-label="Couleurs">${BORNE_PALETTES.map(([value,label]) => colorChoice(value,label,value==="bleu"?"Par défaut":"",value,d.color ?? "bleu")).join("")}</div>
+        <h3 class="color-group">Journées et campagnes</h3>
+        <p class="hint">Le nom de la campagne s’affiche aussi en haut de la borne et sur l’écran de repos.</p>
+        <div class="color-grid" role="radiogroup" aria-label="Journées et campagnes">${BORNE_CAMPAIGNS.map(([value,label,period,palette]) => colorChoice(value,label,period,palette,d.color)).join("")}</div>
       </fieldset>
       <fieldset class="settings-options"><legend>Annonces</legend>
         <p class="hint">Six au maximum, affichées à tour de rôle (8 secondes chacune). La couleur indique le type d’annonce.</p>

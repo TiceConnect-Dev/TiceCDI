@@ -5,8 +5,8 @@ import { publicPlanning } from "./privacy.mjs";
 
 export const TONES = ["info", "succes", "attention", "alerte", "evenement"];
 export const THEMES = ["clair", "sombre", "horaire"];
-// Couleur de fond de la borne (campagnes de sensibilisation : Octobre rose, Parcours du cœur…).
-export const COLORS = ["bleu", "rose", "rouge", "vert", "jaune", "orange", "violet", "turquoise", "arc-en-ciel"];
+// Couleur de la borne : couleurs simples puis journées de campagne (détail dans public/cdi/shared.js).
+export const COLORS = ["bleu", "rose", "rouge", "vert", "jaune", "or", "orange", "violet", "turquoise", "arc-en-ciel", "septembre-en-or", "alzheimer", "sante-mentale", "octobre-rose", "harcelement", "novembre-bleu", "diabete", "orange-day", "sida", "handicap", "pieces-jaunes", "droits-femmes", "mars-bleu", "eau", "sidaction", "autisme", "parcours-coeur", "terre", "homophobie", "oceans", "don-du-sang"];
 export const DISPLAY_DEFAULTS = {
   show_places:true, show_planning:true, scan_animation:true, confirm_seconds:4,
   announcements:[], rules:["Travail calme et respect de chacun", "Ni nourriture ni boisson", "Téléphone rangé"],
