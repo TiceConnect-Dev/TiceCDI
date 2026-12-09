@@ -2,7 +2,7 @@ import { renderPrivacy, renderNotice, renderDossier } from "./privacy.js";
 import { renderBackup, renderGroups, renderJournal, renderSessions, renderYears, startCall } from "./school.js";
 import { renderPlanning, renderScreen } from "./schedule.js";
 import { openingForm, renderStatistics } from "./attendance.js";
-import { siecleRows, BORNE_PALETTES, BORNE_CAMPAIGNS, borneColor } from "./shared.js";
+import { siecleRows, BORNE_PALETTES, BORNE_CAMPAIGNS, borneColor, borneSymbol } from "./shared.js";
 import { routePath, urlFor, brand, api, cardCode, loader, csvRows, day, e, fullName, icon, notice, renderBarcode, time, today, themeButton } from "./shared.js";
 import { renderReset } from "./reset.js";
 import { editReason, manualArrival, renderLive, startNotifications } from "./live.js";
@@ -34,9 +34,9 @@ const footer = '<footer class="footer"><div class="wrap footer-inner"><b>TiceCDI
 function kiosk() {
   // Borne élèves : page plein écran, sobre, tactile, sans liens vers l’espace du personnel.
   app.innerHTML=`<div class="borne" id="main">
+    <div class="borne-banner" id="borne-campaign" role="note" hidden></div>
     <header class="borne-top">
       <div class="borne-brand">${brand(true)}<div><b>CDI</b><span>Centre de documentation et d’information</span></div></div>
-      <p class="borne-campaign" id="borne-campaign" hidden></p>
       <div class="borne-clock"><time id="borne-time"></time><span id="borne-date"></span></div>
     </header>
     <main class="borne-stage">
@@ -88,9 +88,11 @@ function kiosk() {
     const {theme,dark_from:from,dark_to:to}=display;
     const dark=theme==="sombre" || (theme==="horaire" && (from===to ? false : from<to ? hour>=from && hour<to : hour>=from || hour<to));
     root.classList.toggle("borne-dark",dark);
-    const {palette,campaign}=borneColor(display.color);
+    const {palette,campaign,cause,symbol}=borneColor(display.color);
     if(root.dataset.color!==palette) root.dataset.color=palette;
-    for(const id of ["borne-campaign","idle-campaign"]) { const node=$("#"+id); if(node && node.textContent!==campaign) { node.textContent=campaign; node.hidden=!campaign; } }
+    // Bandeau de campagne : symbole (ruban, cœur, goutte…), nom et objet de la campagne.
+    const banner=campaign?`${borneSymbol(symbol,palette)}<b>${e(campaign)}</b><span>${e(cause)}</span>`:"";
+    for(const id of ["borne-campaign","idle-campaign"]) { const node=$("#"+id); if(node && node.dataset.html!==banner) { node.dataset.html=banner; node.innerHTML=banner; node.hidden=!banner; } }
   }
   const form=$("#entry-form"), input=$("#entry-input"), two=$("#two-hours"), message=$("#entry-message");
   const results=$("#name-results");
@@ -252,7 +254,7 @@ function kiosk() {
   let idleTimer;
   function renderIdle() {
     $("#borne-idle").innerHTML=`<div class="borne-idle-box">
-      <p class="borne-campaign" id="idle-campaign" hidden></p>
+      <div class="borne-banner" id="idle-campaign" role="note" hidden></div>
       <time id="idle-time"></time><span class="borne-idle-date" id="idle-date"></span>
       <p class="borne-idle-state" id="idle-state"></p><p class="borne-idle-reason" id="idle-reason" hidden></p>
       <div class="borne-news" id="idle-news" hidden></div>
@@ -840,8 +842,8 @@ const announceRow = (item = { text:"", tone:"info" }) => `<div class="announce-r
   <select class="input" name="announce-tone" aria-label="Couleur de l’annonce">${tones.map(([value,label]) => `<option value="${value}" ${item.tone===value?"selected":""}>${label}</option>`).join("")}</select>
   ${button("Retirer","trash",'data-remove-announce',"secondary tiny")}</div>`;
 // Choix de la couleur de la borne : couleurs simples puis journées de campagne.
-const colorChoice = (value, label, detail, palette, current) => `<label class="color-choice">
-  <input type="radio" name="color" value="${value}" ${current===value?"checked":""}><span class="borne-swatch borne-color-${palette}" aria-hidden="true"></span>
+const colorChoice = (value, label, detail, palette, current, symbol = "") => `<label class="color-choice">
+  <input type="radio" name="color" value="${value}" ${current===value?"checked":""}><span class="borne-swatch borne-color-${palette}" aria-hidden="true">${symbol?borneSymbol(symbol,palette==="arc-en-ciel"?"":palette):""}</span>
   <span><b>${e(label)}</b>${detail?`<small>${e(detail)}</small>`:""}</span></label>`;
 function displayPanel(d) {
   const hours = (selected) => Array.from({ length:24 }, (_, h) => `<option value="${h}" ${h===selected?"selected":""}>${h} h</option>`).join("");
@@ -871,8 +873,8 @@ function displayPanel(d) {
         <h3 class="color-group">Couleurs</h3>
         <div class="color-grid color-grid-small" role="radiogroup" aria-label="Couleurs">${BORNE_PALETTES.map(([value,label]) => colorChoice(value,label,value==="bleu"?"Par défaut":"",value,d.color ?? "bleu")).join("")}</div>
         <h3 class="color-group">Journées et campagnes</h3>
-        <p class="hint">Le nom de la campagne s’affiche aussi en haut de la borne et sur l’écran de repos.</p>
-        <div class="color-grid" role="radiogroup" aria-label="Journées et campagnes">${BORNE_CAMPAIGNS.map(([value,label,period,palette]) => colorChoice(value,label,period,palette,d.color)).join("")}</div>
+        <p class="hint">Un bandeau avec le symbole de la campagne (ruban, cœur, goutte…), son nom et son objet s’affiche en haut de la borne et de l’écran de repos.</p>
+        <div class="color-grid" role="radiogroup" aria-label="Journées et campagnes">${BORNE_CAMPAIGNS.map(([value,label,period,cause,palette,symbol]) => colorChoice(value,label,period+" · "+cause,palette,d.color,symbol)).join("")}</div>
       </fieldset>
       <fieldset class="settings-options"><legend>Annonces</legend>
         <p class="hint">Six au maximum, affichées à tour de rôle (8 secondes chacune). La couleur indique le type d’annonce.</p>
