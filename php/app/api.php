@@ -248,6 +248,10 @@ function managementResource(Store $db, string $path, string $method, int $clock)
     if ($secured !== null) {
         return $secured;
     }
+    $staff = staffResource($db, $path, $method, $me, $clock);
+    if ($staff !== null) {
+        return $staff;
+    }
     if ($path === '/api/gestion/borne/activation' && in_array($method, ['POST','DELETE'], true)) {
         need($me, 'borne');
         if ($method === 'POST') {
@@ -461,6 +465,10 @@ function managementResource(Store $db, string $path, string $method, int $clock)
     if ($path === '/api/gestion/seances' && in_array($method, ['GET', 'POST'], true)) {
         need($me, ...($method === 'GET' ? ['arrivees', 'seances_voir'] : ['arrivees']));
         return $method === 'GET' ? ['rows' => sessions($db, $clock)] : startAttendance($db, $me, requestData(), $clock);
+    }
+    if ($method === 'PATCH' && preg_match('~^/api/gestion/seances/([a-f0-9-]+)/accompagnateurs$~D', $path, $matches)) {
+        need($me, 'arrivees');
+        return changeCompanions($db, $me, $matches[1], requestData(), $clock);
     }
     if (preg_match('~^/api/gestion/seances/([a-f0-9-]+)(/fin)?$~D', $path, $matches)) {
         need($me, ...($method === 'GET' ? ['arrivees', 'seances_voir'] : ['arrivees']));

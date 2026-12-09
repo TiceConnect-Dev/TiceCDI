@@ -2,8 +2,8 @@
 declare(strict_types=1);
 
 const BACKUP_TABLES = [
-    'classes', 'students', 'school_groups', 'group_members', 'planning', 'attendance', 'attendance_members',
-    'visits', 'exclusions', 'kiosk_settings', 'opening_hours', 'school_year', 'school_year_members', 'audit_log',
+    'classes', 'students', 'staff_profiles', 'staff_classes', 'school_groups', 'group_members', 'planning', 'attendance', 'attendance_members',
+    'attendance_staff', 'visits', 'exclusions', 'kiosk_settings', 'opening_hours', 'school_year', 'school_year_members', 'audit_log',
 ];
 
 function exportBackup(Store $db, int $clock): array
@@ -136,6 +136,20 @@ function backupResource(Store $db, array $me, string $path, string $method, int 
             }
         }
     }
+    // Antérieures à la v1.20 : ni profs ni personnels (classes réservées ajoutées, tables vides).
+    if (is_array($backup['tables'] ?? null)) {
+        foreach (['staff_profiles', 'staff_classes', 'attendance_staff'] as $name) {
+            $backup['tables'][$name] ??= [];
+        }
+        if (is_array($backup['tables']['classes'] ?? null)) {
+            $ids = array_column(array_filter($backup['tables']['classes'], 'is_array'), 'id');
+            foreach ([['personnes-prof', 'Professeurs', '~professeurs'], ['personnes-personnel', 'Personnels', '~personnels']] as [$id, $name, $key]) {
+                if (!in_array($id, $ids, true)) {
+                    $backup['tables']['classes'][] = ['id' => $id, 'name' => $name, 'normalized' => $key];
+                }
+            }
+        }
+    }
     // Antérieures à la v1.15 : pas de motif de présence.
     if (is_array($backup['tables']['visits'] ?? null)) {
         foreach ($backup['tables']['visits'] as $index => $row) {
@@ -263,6 +277,7 @@ function resetData(Store $db, array $me, array $data, string $today): array
     if ($has('statistiques')) {
         $db->run('DELETE FROM daily_statistics WHERE day BETWEEN ? AND ?', $from, $to);
         $db->run('DELETE FROM archived_breakdown WHERE day BETWEEN ? AND ?', $from, $to);
+        $db->run('DELETE FROM archived_facts WHERE day BETWEEN ? AND ?', $from, $to);
     }
     if ($has('passages')) {
         $db->run('DELETE FROM visits WHERE starts_at>=? AND starts_at<?', $start, $end);
@@ -270,6 +285,7 @@ function resetData(Store $db, array $me, array $data, string $today): array
     if ($has('appels')) {
         $db->run('UPDATE visits SET attendance_id=NULL WHERE attendance_id IN (SELECT id FROM attendance WHERE started_at>=? AND started_at<?)', $start, $end);
         $db->run('DELETE FROM attendance_members WHERE attendance_id IN (SELECT id FROM attendance WHERE started_at>=? AND started_at<?)', $start, $end);
+        $db->run('DELETE FROM attendance_staff WHERE attendance_id IN (SELECT id FROM attendance WHERE started_at>=? AND started_at<?)', $start, $end);
         $db->run('DELETE FROM attendance WHERE started_at>=? AND started_at<?', $start, $end);
     }
     if ($has('alertes')) {

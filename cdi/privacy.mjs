@@ -87,7 +87,7 @@ export const statisticsSql={
       SELECT class_label AS name,count(*) AS visits,count(DISTINCT student_id) AS students,0 AS partial,sum(source IN ('classe','groupe')) AS group_visits
         FROM visit_facts WHERE day BETWEEN ? AND ? AND class_label IS NOT NULL GROUP BY class_label
       UNION ALL SELECT label,sum(visits),max(students),count(*),sum(group_visits) FROM archived_breakdown WHERE kind='class' AND day BETWEEN ? AND ? GROUP BY label
-    ) x GROUP BY name ORDER BY visits DESC,name`,
+    ) x WHERE name NOT IN ('Professeurs','Personnels') GROUP BY name ORDER BY visits DESC,name`,
   durations:`SELECT bucket,sum(visits) AS visits FROM (
       SELECT CASE WHEN d<15 THEN 0 WHEN d<30 THEN 1 WHEN d<60 THEN 2 WHEN d<120 THEN 3 ELSE 4 END AS bucket,count(*) AS visits
         FROM (SELECT max(0,min(coalesce(ended_at,expires_at),expires_at,?)-starts_at)/60000.0 AS d FROM visit_facts WHERE day BETWEEN ? AND ?) GROUP BY bucket
@@ -95,7 +95,7 @@ export const statisticsSql={
     ) GROUP BY bucket`,
   frequency:`SELECT CASE WHEN n=1 THEN 0 WHEN n<=3 THEN 1 WHEN n<=9 THEN 2 ELSE 3 END AS bucket,count(*) AS students
     FROM (SELECT count(*) AS n FROM dated_visits WHERE day BETWEEN ? AND ? GROUP BY student_id) GROUP BY bucket`,
-  population:`SELECT count(*) AS total FROM students WHERE active=1`,
+  population:`SELECT count(*) AS total FROM students WHERE active=1 AND class_id NOT LIKE 'personnes-%'`,
   previous:`SELECT (SELECT coalesce(sum(visits),0) FROM daily_statistics WHERE day BETWEEN ? AND ?)+(SELECT count(*) FROM dated_visits WHERE day BETWEEN ? AND ?) AS visits`,
   peak:`WITH overlap AS (
       SELECT max(starts_at,?) AS a,min(coalesce(ended_at,expires_at),expires_at,?) AS b
@@ -190,17 +190,26 @@ export function checkedPrivacyState(raw,fail) {
   if (!Array.isArray(breakdown) || breakdown.some(row=>!row || !validDay(row.day) || !["hour","duration","source","class"].includes(row.kind)
     || typeof row.label!=="string" || !row.label || row.label.length>120 || !["visits","group_visits","students"].every(key=>number(row[key]))))
     fail(400,"L’état des purges de la sauvegarde est invalide.");
-  return {...raw,breakdown};
+  // Analyse détaillée archivée (v1.20) : absente des sauvegardes plus anciennes.
+  const facts=raw.facts ?? [];
+  const text=(value,limit)=>typeof value==="string" && value.length<=limit;
+  if (!Array.isArray(facts) || facts.length>500000 || facts.some(row=>!row || !validDay(row.day) || !Number.isInteger(row.hour) || row.hour<0 || row.hour>23
+    || !["eleve","prof","personnel"].includes(row.public) || !text(row.source,20) || !text(row.class_label,120) || !text(row.prof,160)
+    || !text(row.role,60) || !text(row.reason,60) || !Number.isInteger(row.duration) || row.duration<0 || row.duration>4
+    || !["visits","observed_ms","early_exits"].every(key=>number(row[key]))))
+    fail(400,"L’état des purges de la sauvegarde est invalide.");
+  return {...raw,breakdown,facts};
 }
 
 export async function recoveryState(m) {
-  const [state,daily,breakdown,erased]=await m.batch([
+  const [state,daily,breakdown,erased,facts]=await m.batch([
     m.stmt("SELECT archived_before FROM privacy_state WHERE id=1"),
     m.stmt("SELECT * FROM daily_statistics ORDER BY day"),
     m.stmt("SELECT * FROM archived_breakdown ORDER BY day,kind,label"),
     m.stmt("SELECT student_id FROM erased_students ORDER BY student_id"),
+    m.stmt("SELECT * FROM archived_facts ORDER BY day,hour"),
   ]);
-  return {archived_before:state.results[0].archived_before,daily:daily.results,breakdown:breakdown.results,erased:erased.results.map(row=>row.student_id)};
+  return {archived_before:state.results[0].archived_before,daily:daily.results,breakdown:breakdown.results,erased:erased.results.map(row=>row.student_id),facts:facts.results};
 }
 
 export function recoveryStatements(m, privacy, clock, settings) {
@@ -210,6 +219,9 @@ export function recoveryStatements(m, privacy, clock, settings) {
       SELECT value->>'day',value->>'visits',value->>'group_visits',value->>'early_exits',value->>'observed_ms',value->>'distinct_floor' FROM json_each(?)`,JSON.stringify(privacy.daily)),
     m.stmt(`INSERT OR IGNORE INTO archived_breakdown(day,kind,label,visits,group_visits,students)
       SELECT value->>'day',value->>'kind',value->>'label',value->>'visits',value->>'group_visits',value->>'students' FROM json_each(?)`,JSON.stringify(privacy.breakdown ?? [])),
+    m.stmt(`INSERT OR IGNORE INTO archived_facts(day,hour,public,source,class_label,prof,role,reason,duration,visits,observed_ms,early_exits)
+      SELECT value->>'day',value->>'hour',value->>'public',value->>'source',value->>'class_label',value->>'prof',value->>'role',value->>'reason',
+        value->>'duration',value->>'visits',value->>'observed_ms',value->>'early_exits' FROM json_each(?)`,JSON.stringify(privacy.facts ?? [])),
     m.stmt("UPDATE privacy_state SET archived_before=max(archived_before,?) WHERE id=1",privacy.archived_before),
     taskStatement(m,settings,clock,"restore"),
   ];

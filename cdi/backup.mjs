@@ -12,6 +12,9 @@ const schema = {
   classes: { text: "id name normalized", unique: ["id", "normalized"] },
   students: { text: "id first_name last_name search_name name_key class_id code external_id?", integer: "active",
     unique: ["id", "code", "external_id"], references: {class_id:"classes"} },
+  // Profs et personnels (v1.20) : discipline ou fonction, et classes de chaque prof.
+  staff_profiles: { text: "student_id role", unique: ["student_id"], references: {student_id:"students"} },
+  staff_classes: { text: "staff_id class_id", unique: ["staff_id class_id"], references: {staff_id:"students",class_id:"classes"} },
   school_groups: { text: "id name normalized", integer: "active", unique: ["id", "normalized"] },
   group_members: { text: "group_id student_id", unique: ["group_id student_id"], references: {group_id:"school_groups",student_id:"students"} },
   planning: { text: "id day title kind class_id? notes group_id?", integer: "start_min end_min students_allowed", unique: ["id"],
@@ -20,6 +23,7 @@ const schema = {
     unique: ["id", "plan_id"], references: {plan_id:"planning"} },
   attendance_members: { text: "attendance_id student_id first_name last_name class_name status", unique: ["attendance_id student_id"],
     references: {attendance_id:"attendance",student_id:"students"} },
+  attendance_staff: { text: "attendance_id staff_id name role", integer: "position", unique: ["attendance_id staff_id"], references: {attendance_id:"attendance"} },
   visits: { text: "id student_id source class_name? attendance_id? reason?", integer: "starts_at expires_at ended_at?", unique: ["id"],
     references: {student_id:"students",attendance_id:"attendance"} },
   exclusions: { text: "id student_id reason until_day author", integer: "created_at revoked_at?", unique: ["id"], references: {student_id:"students"} },
@@ -72,12 +76,13 @@ export async function exportBackup(m, clock, fail) {
     m.stmt("SELECT archived_before FROM privacy_state WHERE id=1"),
     m.stmt("SELECT * FROM daily_statistics ORDER BY day"),
     m.stmt("SELECT * FROM archived_breakdown ORDER BY day,kind,label"),
+    m.stmt("SELECT * FROM archived_facts ORDER BY day,hour"),
     m.stmt("SELECT student_id FROM erased_students ORDER BY student_id"),
   ]);
   const backup = {
     format:FORMAT, version:VERSION, created_at:new Date(clock).toISOString(),
     tables:Object.fromEntries(tables.map(({name},index)=>[name,data[index].results])),
-    privacy:{archived_before:data.at(-4).results[0].archived_before,daily:data.at(-3).results,breakdown:data.at(-2).results,erased:data.at(-1).results.map(r=>r.student_id)},
+    privacy:{archived_before:data.at(-5).results[0].archived_before,daily:data.at(-4).results,breakdown:data.at(-3).results,facts:data.at(-2).results,erased:data.at(-1).results.map(r=>r.student_id)},
   };
   const serialized = JSON.stringify(backup);
   if (encoder.encode(serialized).byteLength > maxBackupBytes) fail(413, "Les données dépassent la taille maximale d’une sauvegarde depuis l’administration.");
@@ -88,6 +93,14 @@ export async function exportBackup(m, clock, fail) {
 function upgradeBackup(backup) {
   for (const row of Array.isArray(backup?.tables?.planning) ? backup.tables.planning : []) {
     if (object(row) && !Object.hasOwn(row, "students_allowed")) row.students_allowed = row.kind === "fermeture" ? 0 : 1;
+  }
+  // Antérieures à la v1.20 : ni profs ni personnels (classes réservées ajoutées, tables vides).
+  if (object(backup?.tables)) {
+    for (const name of ["staff_profiles", "staff_classes", "attendance_staff"]) backup.tables[name] ??= [];
+    const classes = Array.isArray(backup.tables.classes) ? backup.tables.classes : [];
+    for (const [id, name, normalized] of [["personnes-prof","Professeurs","~professeurs"],["personnes-personnel","Personnels","~personnels"]]) {
+      if (!classes.some(row => object(row) && row.id === id)) classes.push({id, name, normalized});
+    }
   }
   // Antérieures à la v1.15 : pas de motif de présence.
   for (const row of Array.isArray(backup?.tables?.visits) ? backup.tables.visits : []) {

@@ -115,7 +115,7 @@ function privateStatistics(Store $db, string $from, string $to, int $clock): arr
           SELECT class_label AS name,count(*) AS visits,count(DISTINCT student_id) AS students,0 AS partial,sum(source IN ('classe','groupe')) AS group_visits
             FROM visit_facts WHERE day BETWEEN ? AND ? AND class_label IS NOT NULL GROUP BY class_label
           UNION ALL SELECT label,sum(visits),max(students),count(*),sum(group_visits) FROM archived_breakdown WHERE kind='class' AND day BETWEEN ? AND ? GROUP BY label
-        ) x GROUP BY name ORDER BY visits DESC,name", $from, $to, $from, $to);
+        ) x WHERE name NOT IN ('Professeurs','Personnels') GROUP BY name ORDER BY visits DESC,name", $from, $to, $from, $to);
     $durations = $db->all("SELECT bucket,sum(visits) AS visits FROM (
           SELECT CASE WHEN d<15 THEN 0 WHEN d<30 THEN 1 WHEN d<60 THEN 2 WHEN d<120 THEN 3 ELSE 4 END AS bucket,count(*) AS visits
             FROM (SELECT max(0,min(coalesce(ended_at,expires_at),expires_at,?)-starts_at)/60000.0 AS d FROM visit_facts WHERE day BETWEEN ? AND ?) GROUP BY bucket
@@ -123,7 +123,7 @@ function privateStatistics(Store $db, string $from, string $to, int $clock): arr
         ) GROUP BY bucket", $clock, $from, $to, $from, $to);
     $frequency = $db->all('SELECT CASE WHEN n=1 THEN 0 WHEN n<=3 THEN 1 WHEN n<=9 THEN 2 ELSE 3 END AS bucket,count(*) AS students
         FROM (SELECT count(*) AS n FROM dated_visits WHERE day BETWEEN ? AND ? GROUP BY student_id) GROUP BY bucket', $from, $to);
-    $population = (int) $db->one('SELECT count(*) AS total FROM students WHERE active=1')['total'];
+    $population = (int) $db->one("SELECT count(*) AS total FROM students WHERE active=1 AND class_id NOT LIKE 'personnes-%'")['total'];
     $previous = $db->one('SELECT (SELECT coalesce(sum(visits),0) FROM daily_statistics WHERE day BETWEEN ? AND ?)+(SELECT count(*) FROM dated_visits WHERE day BETWEEN ? AND ?) AS visits',
         $prevFrom, $prevTo, $prevFrom, $prevTo);
     $peak = $db->one('WITH overlap AS (
@@ -232,6 +232,25 @@ function checkedPrivacyState(mixed $raw): array
             }
         }
     }
+    // Analyse détaillée archivée (v1.20) : absente des sauvegardes plus anciennes.
+    $raw['facts'] = $raw['facts'] ?? [];
+    if (!is_array($raw['facts']) || !array_is_list($raw['facts']) || count($raw['facts']) > 500000) {
+        fail(400, 'L’état des purges de la sauvegarde est invalide.');
+    }
+    $text = static fn ($value, int $limit) => is_string($value) && mb_strlen($value, 'UTF-8') <= $limit;
+    foreach ($raw['facts'] as $row) {
+        if (!is_array($row) || !validDay($row['day'] ?? null) || !is_int($row['hour'] ?? null) || $row['hour'] < 0 || $row['hour'] > 23
+            || !in_array($row['public'] ?? null, ['eleve','prof','personnel'], true) || !$text($row['source'] ?? null, 20)
+            || !$text($row['class_label'] ?? null, 120) || !$text($row['prof'] ?? null, 160) || !$text($row['role'] ?? null, 60)
+            || !$text($row['reason'] ?? null, 60) || !is_int($row['duration'] ?? null) || $row['duration'] < 0 || $row['duration'] > 4) {
+            fail(400, 'L’état des purges de la sauvegarde est invalide.');
+        }
+        foreach (['visits','observed_ms','early_exits'] as $key) {
+            if (!is_int($row[$key] ?? null) || $row[$key] < 0) {
+                fail(400, 'L’état des purges de la sauvegarde est invalide.');
+            }
+        }
+    }
     return $raw;
 }
 
@@ -240,7 +259,8 @@ function recoveryState(Store $db): array
     return ['archived_before' => $db->one('SELECT archived_before FROM privacy_state WHERE id=1')['archived_before'],
         'daily' => $db->all('SELECT * FROM daily_statistics ORDER BY day'),
         'breakdown' => $db->all('SELECT * FROM archived_breakdown ORDER BY day,kind,label'),
-        'erased' => array_column($db->all('SELECT student_id FROM erased_students ORDER BY student_id'),'student_id')];
+        'erased' => array_column($db->all('SELECT student_id FROM erased_students ORDER BY student_id'),'student_id'),
+        'facts' => $db->all('SELECT * FROM archived_facts ORDER BY day,hour')];
 }
 
 function applyRecovery(Store $db, array $privacy, int $clock): void
@@ -252,6 +272,9 @@ function applyRecovery(Store $db, array $privacy, int $clock): void
     $db->run("INSERT OR IGNORE INTO archived_breakdown(day,kind,label,visits,group_visits,students)
         SELECT value->>'day',value->>'kind',value->>'label',value->>'visits',value->>'group_visits',value->>'students' FROM json_each(?)",
         jsonData($privacy['breakdown'] ?? []));
+    $db->run("INSERT OR IGNORE INTO archived_facts(day,hour,public,source,class_label,prof,role,reason,duration,visits,observed_ms,early_exits)
+        SELECT value->>'day',value->>'hour',value->>'public',value->>'source',value->>'class_label',value->>'prof',value->>'role',value->>'reason',
+          value->>'duration',value->>'visits',value->>'observed_ms',value->>'early_exits' FROM json_each(?)", jsonData($privacy['facts'] ?? []));
     $db->run('UPDATE privacy_state SET archived_before=max(archived_before,?) WHERE id=1', $privacy['archived_before']);
     task($db, privacySettings($db), $clock, 'restore');
 }

@@ -1,6 +1,7 @@
 import { audit } from "./audit.mjs";
 import { seatsSql } from "./capacity.mjs";
 import { parisClock, presenceDeadline } from "./calendar.mjs";
+import { checkedCompanions } from "./staff.mjs";
 
 const activeVisit = "v.ended_at IS NULL AND v.expires_at>?";
 const excluded = "SELECT 1 FROM exclusions x WHERE x.student_id=s.id AND x.revoked_at IS NULL AND x.until_day>=?";
@@ -66,7 +67,8 @@ export async function sessionsList(m, clock) {
   return m.list(`SELECT a.*,count(am.student_id) AS total,sum(CASE WHEN am.status IN('present','retard') THEN 1 ELSE 0 END) AS present,
     sum(CASE WHEN am.status='absent' THEN 1 ELSE 0 END) AS absent,
     sum(CASE WHEN am.status='attente' THEN 1 ELSE 0 END) AS waiting,
-    (SELECT count(*) FROM visits v WHERE v.attendance_id=a.id AND ${activeVisit}) AS active
+    (SELECT count(*) FROM visits v WHERE v.attendance_id=a.id AND ${activeVisit}) AS active,
+    (SELECT group_concat(name,', ') FROM (SELECT name FROM attendance_staff WHERE attendance_id=a.id ORDER BY position)) AS staff_names
     FROM attendance a LEFT JOIN attendance_members am ON am.attendance_id=a.id GROUP BY a.id
     ORDER BY a.started_at DESC,a.id DESC LIMIT 200`,clock);
 }
@@ -78,7 +80,8 @@ export async function sessionDetail(m, ident, clock, fail) {
     EXISTS(SELECT 1 FROM visits v WHERE v.attendance_id=am.attendance_id AND v.student_id=am.student_id AND ${activeVisit}) AS active,
     (SELECT min(v.starts_at) FROM visits v WHERE v.attendance_id=am.attendance_id AND v.student_id=am.student_id) AS arrived_at
     FROM attendance_members am WHERE am.attendance_id=? ORDER BY am.last_name,am.first_name,am.student_id`,clock,ident);
-  return { session,rows };
+  const staff=await m.list("SELECT staff_id,name,role,position FROM attendance_staff WHERE attendance_id=? ORDER BY position",ident);
+  return { session:{...session,staff},rows };
 }
 
 export async function startSession(m, me, body, clock, fail, label) {
@@ -97,6 +100,8 @@ export async function startSession(m, me, body, clock, fail, label) {
     fail(409,"Ce créneau ne correspond pas à un cours ou une activité du jour pour ce groupe.");
   }
   const title=plan?.title ?? (typeof body.title==="string" && body.title.trim() ? label(body.title,"Le titre de la séance",80) : group.name);
+  // Profs ou personnels qui accompagnent la classe : inscrits sur la fiche et présents au CDI (sans prendre de place).
+  const staff=await checkedCompanions(m,body.staff_ids,fail);
   const expires=presenceDeadline(clock,Math.ceil(duration/60));
   const selection=JSON.stringify(selected);
   const statements=[
@@ -121,6 +126,7 @@ export async function startSession(m, me, body, clock, fail, label) {
       clock,expires,kind==="groupe"?"groupe":"classe",requestId,clock,clock),
     m.stmt(`UPDATE attendance_members AS am SET status='present' WHERE attendance_id=? AND status='attente'
       AND EXISTS (SELECT 1 FROM visits v WHERE v.student_id=am.student_id AND ${activeVisit})`,requestId,clock),
+    ...staffStatements(m,requestId,clock,staff,expires,kind),
   ];
   const [insert]=await m.batch(statements);
   if (!insert.meta.changes) {
@@ -129,6 +135,36 @@ export async function startSession(m, me, body, clock, fail, label) {
     return { ...await sessionDetail(m,existing.id,clock,fail),reused:true };
   }
   return sessionDetail(m,requestId,clock,fail);
+}
+
+// Accompagnateurs d'une fiche ouverte à l'instant ; leur présence est liée à la fiche et se termine avec elle.
+function staffStatements(m, ident, clock, staff, expires, kind) {
+  if (!staff.length) return [];
+  const list=JSON.stringify(staff.map(({id,first_name,last_name,role,position})=>({id,name:first_name+" "+last_name,role,position})));
+  return [
+    m.stmt(`INSERT OR IGNORE INTO attendance_staff (attendance_id,staff_id,name,role,position)
+      SELECT ?,value->>'id',value->>'name',value->>'role',value->>'position' FROM json_each(?)
+      WHERE EXISTS (SELECT 1 FROM attendance a WHERE a.id=? AND a.started_at=? AND a.ended_at IS NULL)`,ident,list,ident,clock),
+    m.stmt(`INSERT INTO visits (id,student_id,starts_at,expires_at,source,class_name,attendance_id)
+      SELECT lower(hex(randomblob(16))),s.id,?,?,?,c.name,? FROM students s JOIN classes c ON c.id=s.class_id
+      WHERE s.id IN (SELECT staff_id FROM attendance_staff WHERE attendance_id=?) AND s.active=1
+      AND EXISTS (SELECT 1 FROM attendance a WHERE a.id=? AND a.started_at=?)
+      AND NOT EXISTS(SELECT 1 FROM visits v WHERE v.student_id=s.id AND ${activeVisit})`,
+      clock,expires,kind==="groupe"?"groupe":"classe",ident,ident,ident,clock,clock),
+  ];
+}
+// Correction des accompagnateurs d'une fiche (liste seule : les présences déjà enregistrées ne changent pas).
+export async function changeCompanions(m, me, ident, body, clock, fail) {
+  const session=await m.one("SELECT id,title FROM attendance WHERE id=?",ident);
+  if (!session) fail(404,"Fiche d’appel introuvable.");
+  const staff=await checkedCompanions(m,body.staff_ids ?? [],fail);
+  await m.batch([
+    m.stmt("DELETE FROM attendance_staff WHERE attendance_id=?",ident),
+    m.stmt(`INSERT INTO attendance_staff (attendance_id,staff_id,name,role,position) SELECT ?,value->>'id',value->>'name',value->>'role',value->>'position' FROM json_each(?)`,
+      ident,JSON.stringify(staff.map(({id,first_name,last_name,role,position})=>({id,name:first_name+" "+last_name,role,position})))),
+    audit(m,me,"seances","Modification des accompagnateurs",session.title,null,{ accompagnateurs:staff.length },true),
+  ]);
+  return sessionDetail(m,ident,clock,fail);
 }
 
 export async function changeCall(m, me, ident, body, clock, fail) {

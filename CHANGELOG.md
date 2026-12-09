@@ -1,5 +1,13 @@
 # Journal des versions
 
+## v1.20.0 · Profs et personnels, accompagnateurs et analyse détaillée
+
+- **Profs et personnels** (Élèves et classes) : fiches des professeurs (discipline, classes) et des personnels (fonction), carte CDI dans **Codes-barres**, pointage à la borne par carte ou par nom **sans prendre de place** sur la jauge. Ajout, modification, retrait et réactivation ; jamais touchés par le passage d’année.
+- **Import STS-Web** (XML, lu dans le navigateur) ou **CSV** (Nom, Prénom, Discipline ou Fonction, Classes, Identifiant), avec aperçu avant import et mise à jour des fiches existantes.
+- **Fiche d’appel** : choix du ou des **profs ou personnels qui accompagnent** la classe (les profs de la classe sont proposés en premier). Ils sont comptés présents au CDI et affichés sur la fiche et dans la liste des séances ; correction possible après coup.
+- **Analyse détaillée** sous les statistiques : filtres croisés par public (élèves, profs, personnels), type de venue, niveau, classe, prof accompagnateur, discipline ou fonction, motif, jour, **plage d’heure d’arrivée** et **durée de présence** ; durée moyenne et médiane, heures cumulées, part restée plus d’une heure, arrivées et durée moyenne par heure, profs, disciplines, niveaux, classes, fonctions et motifs ; export CSV.
+- Ces passages sont archivés en **compteurs anonymes croisés** à la purge et dans les sauvegardes et états de reprise (migration `0017_staff.sql`). Les sauvegardes plus anciennes restent restaurables.
+
 ## v1.19.1 · Bandeau de campagne
 
 - Le nom de la campagne s’affiche dans un **bandeau** en haut de la borne et de l’écran de repos, avec son **symbole** dans la couleur de la campagne (ruban rose d’Octobre rose, ruban rouge du sida, cœur du Parcours du cœur, goutte du don de sang, bulle de « Non au harcèlement », pièce des Pièces jaunes…) et une phrase sur son objet.

@@ -8,6 +8,7 @@ import { renderReset } from "./reset.js";
 import { editReason, manualArrival, renderLive, startNotifications } from "./live.js";
 import { renderConnection, renderDevices, renderSecurity, securityAlerts } from "./account.js";
 import { qrSvg } from "./qr.js";
+import { renderStaff } from "./staff.js";
 
 const app = document.querySelector("#app");
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -486,7 +487,7 @@ const rightAreas = [
   ["Planning du CDI", "planning_voir", "planning", "Gérer : créer, déplacer et supprimer des créneaux", "export_planning"],
   ["Fiches d’appel", "seances_voir", "arrivees", "Gérer : faire l’appel et pointer une classe ou un groupe", "export_appel"],
   ["Exclusions", "exclusions_voir", "exclusions", "Gérer : exclure un élève et lever une exclusion"],
-  ["Élèves", "eleves_voir", "eleves", "Gérer : ajouter, modifier et retirer des fiches"],
+  ["Élèves, profs et personnels", "eleves_voir", "eleves", "Gérer : ajouter, modifier et retirer des fiches"],
   ["Classes", "classes_voir", "classes", "Gérer : créer, renommer et supprimer des classes"],
   ["Groupes hors classe", "groupes_voir", "groupes", "Gérer : composer et archiver des groupes"],
   ["Dossiers individuels", "dossiers_voir", "donnees", "Gérer : rectifier l’identité et la classe d’un élève", "export_dossiers"],
@@ -496,7 +497,7 @@ const rightAreas = [
   ["Comptes du personnel", "comptes_voir", "comptes", "Gérer : créer, modifier et supprimer des comptes (dans la limite de ses propres droits)"],
 ];
 const rightActions = [
-  ["import", "Importer des élèves (CSV, Pronote, SIECLE)"], ["badges", "Imprimer les cartes codes-barres"], ["borne", "Activer des postes de borne"],
+  ["import", "Importer des élèves, profs et personnels (CSV, Pronote, SIECLE, STS-Web)"], ["badges", "Imprimer les cartes codes-barres"], ["borne", "Activer des postes de borne"],
   ["effacer", "Effacer un dossier individuel sur demande validée"],
   ["sauvegarde", "Créer et télécharger les sauvegardes chiffrées"], ["restaurer", "Restaurer une sauvegarde"],
 ];
@@ -521,6 +522,7 @@ const tabs = [
   ["exclusions", "Exclusions", "ban", ["exclusions","exclusions_voir"], "jour"],
   ["statistiques", "Statistiques", "chart", ["statistiques"], "jour"],
   ["eleves", "Élèves", "user", ["eleves","eleves_voir"], "eleves"],
+  ["personnels", "Profs et personnels", "users", ["eleves","eleves_voir"], "eleves", "Profs et personnels"],
   ["classes", "Classes", "grid", ["classes","classes_voir"], "eleves"],
   ["groupes", "Groupes hors classe", "users", ["groupes","groupes_voir"], "eleves", "Groupes"],
   ["import", "Importer des élèves", "upload", ["import"], "eleves", "Importer"],
@@ -670,7 +672,7 @@ async function render() {
   clearInterval(refreshTimer);
   clearTimeout(presenceExpiryTimer);
   clearTimeout(filterDebounce);
-  if (["presences", "eleves", "classes", "badges"].includes(view)) classes = (await gestion("classes")).rows;
+  if (["presences", "eleves", "classes", "badges"].includes(view)) classes = (await gestion(view === "badges" ? "classes?personnels=1" : "classes")).rows;
   if (view === "direct") {
     await renderLive($("#main"), { section, button, canArrive:can("arrivees"),
       openArrival:(done) => manualArrival({ dialogForm, toast, done }), setTimer:(timer) => { refreshTimer = timer; } });
@@ -686,6 +688,8 @@ async function render() {
       + '<section class="panel table-panel"><div class="table-top"><h2>Annuaire des élèves</h2>' + filter() + '</div><div id="roster"></div></section>';
     bindFilters(fetchStudents);
     await fetchStudents();
+  } else if (view === "personnels") {
+    await renderStaff($("#main"), { section, can, confirmDialog, toast, dialogForm, readOnlyPill });
   } else if (view === "classes") {
     $("#main").innerHTML = section("Classes", "Créez les classes et retrouvez les effectifs associés.", can("classes") ? button("Créer une classe", "plus", 'data-action="class-new"', "primary") : readOnlyPill())
       + `<section class="panel table-panel"><div class="table-top"><h2>Classes enregistrées</h2>${pill(classes.length + " classe" + (classes.length !== 1 ? "s" : ""))}</div>`
@@ -699,7 +703,7 @@ async function render() {
     await renderPlanning($("#main"),{section,dialogForm,confirmDialog,toast,showScreenLink:noticeSettings.public_planning, canExport:can("export_planning"), readOnly:!can("planning"),
       openClassArrival:can("arrivees") ? (classes,options)=>startCall(classes,dialogForm,options) : null});
   } else if (view === "seances") {
-    await renderSessions($("#main"),{section,dialogForm,toast,canExport:can("export_appel")});
+    await renderSessions($("#main"),{section,dialogForm,toast,canExport:can("export_appel"),canEdit:can("arrivees")});
     if (!can("arrivees")) lockPage($("#main"), "#new-call,#keep-at-cdi,#finish-call", ".call-status");
   } else if (view === "groupes") {
     await renderGroups($("#main"),{section,dialogForm,toast});

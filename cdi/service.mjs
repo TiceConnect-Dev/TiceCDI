@@ -7,10 +7,11 @@ import { checkDisplay, displaySettings, kioskToday } from "./display.mjs";
 import { activationCode, cardCode, codeDigest, deviceExpiry, deviceSettings, devicesApi, kioskKeyHeader, kioskLabel, rankMatches, searchTokens, touchDevice } from "./devices.mjs";
 import { exportBackup, inspectBackup, maxBackupBytes, restoreBackup } from "./backup.mjs";
 import { occupancy, seatsSql } from "./capacity.mjs";
-import { changeCall, changeGroup, finishSession, groups, members, roster, sessionDetail, sessionsList, startSession } from "./school.mjs";
+import { changeCall, changeCompanions, changeGroup, finishSession, groups, members, roster, sessionDetail, sessionsList, startSession } from "./school.mjs";
 import { archiveRows, rollover, years } from "./school-year.mjs";
 import { changeSlot, duplicateWeek, hourLength as HOUR, kioskClosure, normalizeHours, openingHours, parisClock, parisMidnight, presenceDeadline, saveOpeningHours, shiftDay, validDay, weekday, weekPlanning } from "./calendar.mjs";
 import { classRoster, groupArrival } from "./operations.mjs";
+import { checkedCompanions, staffApi } from "./staff.mjs";
 import { RESET_TARGETS, checkReset, resetCounts, resetData } from "./reset.mjs";
 import { capacityAlert, excludedAttempt, fullRefused, recentEvents } from "./events.mjs";
 
@@ -205,7 +206,8 @@ function studentData(body) {
 async function saveStudent(m, body, studentId) {
   const s = studentData(body);
   const classId = clean(body.class_id);
-  if (!await m.one("SELECT id FROM classes WHERE id=?", classId)) fail(400, "Sélectionnez une classe existante.");
+  if (classId.startsWith("personnes-") || !await m.one("SELECT id FROM classes WHERE id=?", classId)) fail(400, "Sélectionnez une classe existante.");
+  if (studentId && await m.one("SELECT id FROM students WHERE id=? AND class_id LIKE 'personnes-%'", studentId)) fail(404, "Élève introuvable.");
   if (s.external_id && await m.one("SELECT id FROM students WHERE external_id=? AND id<>?", s.external_id, studentId ?? "")) fail(409, "Cet identifiant externe est déjà utilisé.");
   if (studentId) {
     const updated = await m.run("UPDATE students SET first_name=?,last_name=?,search_name=?,name_key=?,class_id=?,external_id=?,active=CASE WHEN ?=1 THEN 1 ELSE active END WHERE id=?", s.first_name, s.last_name, s.search_name, s.name_key, classId, s.external_id, Number(body.reactivate === true), studentId);
@@ -468,7 +470,7 @@ async function dispatch(request, env, options) {
     }
     const code=cardCode(typeof data.code==="string" ? data.code.slice(0,80) : "");
     if (!code) fail(400,"Scanne ou saisis le code de ta carte CDI.");
-    const person=await m.one(`SELECT s.id,s.first_name,s.last_name,c.name AS class_name FROM students s JOIN classes c ON c.id=s.class_id
+    const person=await m.one(`SELECT s.id,s.first_name,s.last_name,c.name AS class_name,s.class_id LIKE 'personnes-%' AS adult FROM students s JOIN classes c ON c.id=s.class_id
       WHERE s.active=1 AND s.code=?`,code);
     // Carte scannée : sortie si l’élève est déjà présent, entrée sinon.
     const present=path.endsWith("/auto") && person && await m.one("SELECT 1 AS yes FROM visits WHERE student_id=? AND ended_at IS NULL AND expires_at>?",person.id,clock);
@@ -491,8 +493,8 @@ async function dispatch(request, env, options) {
         WHERE EXISTS (SELECT 1 FROM students WHERE id=? AND active=1)
         AND (${closure.sql})=''
         AND NOT EXISTS (SELECT 1 FROM exclusions WHERE student_id=? AND revoked_at IS NULL AND until_day>=?)
-        AND NOT EXISTS (SELECT 1 FROM visits WHERE student_id=? AND ended_at IS NULL AND expires_at>?) AND ${seatsSql}>0`,
-      id(), person.id, clock, presenceDeadline(clock), Number(data.two_hours === true), HOUR, person.class_name,person.id,...closure.params,person.id,day,person.id,clock,clock),
+        AND NOT EXISTS (SELECT 1 FROM visits WHERE student_id=? AND ended_at IS NULL AND expires_at>?) AND (?=1 OR ${seatsSql}>0)`,
+      id(), person.id, clock, presenceDeadline(clock), Number(data.two_hours === true), HOUR, person.class_name,person.id,...closure.params,person.id,day,person.id,clock,Number(person.adult),clock),
       m.stmt("SELECT id FROM exclusions WHERE student_id=? AND revoked_at IS NULL AND until_day>=? LIMIT 1", person.id, day),
       m.stmt("SELECT expires_at FROM visits WHERE student_id=? AND ended_at IS NULL AND expires_at>? ORDER BY expires_at DESC LIMIT 1", person.id, clock),
       m.stmt(closure.sql,...closure.params),
@@ -500,7 +502,7 @@ async function dispatch(request, env, options) {
     ]);
     if (closed.results[0].reason) fail(409,closed.results[0].reason);
     if (status.results.length) { await excludedAttempt(clock,m,person); fail(403, "L’entrée n’a pas pu être enregistrée. Adresse-toi à l’accueil du CDI."); }
-    if (!existing.results.length && seats.results[0].places===0) { await fullRefused(clock,m); fail(409,"Le CDI est complet pour le moment."); }
+    if (!existing.results.length && !person.adult && seats.results[0].places===0) { await fullRefused(clock,m); fail(409,"Le CDI est complet pour le moment."); }
     if (!existing.results.length) fail(409, "L’entrée n’a pas pu être enregistrée. Réessaie.");
     if (changes(inserted)) await capacityAlert(m,clock);
     return json({ expires_at: existing.results[0].expires_at, already: !changes(inserted) });
@@ -521,6 +523,9 @@ async function dispatch(request, env, options) {
   const secured = await securityApi({ m, request, me, path, method, clock, json, fail, payload, audit, verifyPassword, cookie,
     currentToken: token ? await digest(token) : "" });
   if (secured) return secured;
+  const staff = await staffApi({ m, me, path, method, request, url, clock, json, fail, payload,
+    helpers:{ fail, studentData, barcode, id, normalize, InputError } });
+  if (staff) return staff;
   if (path==="/api/gestion/borne/activation" && method==="POST") {
     need("borne");
     const data=request.headers.get("content-type")?.startsWith("application/json") ? await payload(request) : {};
@@ -704,6 +709,8 @@ async function dispatch(request, env, options) {
     if (method==="GET") return json({rows:await sessionsList(m,clock)});
     return json(await startSession(m,me,await payload(request),clock,fail,label));
   }
+  const companionRoute=path.match(/^\/api\/gestion\/seances\/([a-f0-9-]+)\/accompagnateurs$/);
+  if (companionRoute && method==="PATCH") { need("arrivees"); return json(await changeCompanions(m,me,companionRoute[1],await payload(request),clock,fail)); }
   const attendanceRoute=path.match(/^\/api\/gestion\/seances\/([a-f0-9-]+)(\/fin)?$/);
   if (attendanceRoute) {
     need(...(method==="GET" ? ["arrivees","seances_voir"] : ["arrivees"]));
@@ -844,7 +851,7 @@ async function dispatch(request, env, options) {
     const { student_id:studentId, two_hours:twoHours, reason:rawReason } = await payload(request);
     if (typeof studentId!=="string" || studentId.length>80 || (twoHours!==undefined && typeof twoHours!=="boolean")) fail(400,"Sélectionnez un élève.");
     const reason=visitReason(rawReason,fail);
-    const person=await m.one(`SELECT s.id,c.name AS class_name FROM students s JOIN classes c ON c.id=s.class_id WHERE s.id=? AND s.active=1`,studentId);
+    const person=await m.one(`SELECT s.id,c.name AS class_name,s.class_id LIKE 'personnes-%' AS adult FROM students s JOIN classes c ON c.id=s.class_id WHERE s.id=? AND s.active=1`,studentId);
     if (!person) fail(404,"Élève introuvable ou fiche retirée.");
     const day=today();
     const excluded=await m.one("SELECT until_day FROM exclusions WHERE student_id=? AND revoked_at IS NULL AND until_day>=? ORDER BY until_day DESC LIMIT 1",person.id,day);
@@ -855,7 +862,7 @@ async function dispatch(request, env, options) {
       return json({expires_at:current.expires_at,already:true});
     }
     const gauge=await occupancy(m,clock);
-    if (gauge.places===0) fail(409,`Le CDI est complet (${gauge.capacity} places). Augmentez la capacité dans les réglages si besoin.`);
+    if (gauge.places===0 && !person.adult) fail(409,`Le CDI est complet (${gauge.capacity} places). Augmentez la capacité dans les réglages si besoin.`);
     const expires=presenceDeadline(clock)+(twoHours===true?HOUR:0);
     await m.batch([
       m.stmt("INSERT INTO visits (id,student_id,starts_at,expires_at,source,class_name,reason) VALUES (?,?,?,?,'individuel',?,?)",id(),person.id,clock,expires,person.class_name,reason),
@@ -906,9 +913,11 @@ async function dispatch(request, env, options) {
   if (resource === "classes") {
     if (method === "GET" && !itemId) {
       need("classes", "classes_voir", "eleves", "eleves_voir", "badges", "import", "presence", "sorties", "arrivees", "seances_voir", "planning", "planning_voir", "groupes", "groupes_voir", "exclusions", "exclusions_voir", "dossiers_voir", "donnees");
+      const staffToo = url.searchParams.get("personnels") === "1";
       return json({ rows: await m.list(`SELECT c.id,c.name,(SELECT count(*) FROM students s WHERE s.class_id=c.id AND s.active=1) AS total
-        FROM classes c ORDER BY c.normalized`) });
+        FROM classes c WHERE ?=1 OR c.id NOT LIKE 'personnes-%' ORDER BY c.normalized`, Number(staffToo)) });
     }
+    if (itemId?.startsWith("personnes-")) fail(409, "Les classes Professeurs et Personnels sont réservées.");
     if (method === "POST" || method === "PATCH") {
       need("classes");
       const data = await payload(request);
@@ -957,7 +966,7 @@ async function dispatch(request, env, options) {
       const extra = forBadges ? ",s.code" : "";
       const external = !forBadges && me.rights.includes("eleves") ? ",s.external_id" : "";
       return json({ rows: await m.list(`SELECT ${personColumns}${extra}${external} FROM students s JOIN classes c ON c.id=s.class_id
-        WHERE s.active=? AND (?='' OR s.class_id=?) ${query} ORDER BY s.last_name,s.first_name,c.name LIMIT 5000`, active, classId, classId, ...search) });
+        WHERE s.active=? AND ((?='' AND s.class_id NOT LIKE 'personnes-%') OR s.class_id=?) ${query} ORDER BY s.last_name,s.first_name,c.name LIMIT 5000`, active, classId, classId, ...search) });
     }
     if ((method === "POST" && !itemId) || (method === "PATCH" && itemId)) {
       need("eleves");

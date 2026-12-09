@@ -54,7 +54,7 @@ export async function rollover(m, me, body, clock, day, helpers) {
   const [snapshot,currentStudents]=await Promise.all([
     m.one(rosterSql),
     m.list(`SELECT s.first_name,s.last_name,s.active,s.external_id,c.name AS class_name,c.normalized AS class_key
-      FROM students s JOIN classes c ON c.id=s.class_id ORDER BY s.last_name,s.first_name,s.id`),
+      FROM students s JOIN classes c ON c.id=s.class_id WHERE s.class_id NOT LIKE 'personnes-%' ORDER BY s.last_name,s.first_name,s.id`),
   ]);
   const existing = new Map(currentStudents.filter(row=>row.external_id).map(row=>[row.external_id,row]));
   const leaving=currentStudents.filter(row=>row.active && !keys.has(row.external_id));
@@ -90,11 +90,11 @@ export async function rollover(m, me, body, clock, day, helpers) {
     audit(m,me,"annees","Passage à la nouvelle année",to,{ année:from },counts,true),
     m.stmt(`INSERT INTO school_year_members (year_label,student_id,first_name,last_name,class_name)
       SELECT ?,s.id,s.first_name,s.last_name,c.name FROM students s JOIN classes c ON c.id=s.class_id
-      WHERE s.active=1 AND ${guard}`,from,...params),
+      WHERE s.active=1 AND s.class_id NOT LIKE 'personnes-%' AND ${guard}`,from,...params),
     m.stmt(`UPDATE school_year SET closed_at=? WHERE label=? AND ${guard}`,clock,from,...params),
     m.stmt(`INSERT OR IGNORE INTO classes SELECT lower(hex(randomblob(16))),value->>'name',value->>'normalized'
       FROM json_each(?) WHERE ${guard}`,JSON.stringify(classes),...params),
-    m.stmt(`UPDATE students SET active=0 WHERE active=1
+    m.stmt(`UPDATE students SET active=0 WHERE active=1 AND class_id NOT LIKE 'personnes-%'
       AND (external_id IS NULL OR external_id NOT IN (SELECT value->>'external_id' FROM json_each(?))) AND ${guard}`,cohort,...params),
     m.stmt(`UPDATE visits SET ended_at=? WHERE ended_at IS NULL AND expires_at>? AND ${guard}
       AND student_id IN (SELECT id FROM students WHERE active=0)`,clock,clock,...params),
