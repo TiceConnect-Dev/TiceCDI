@@ -16,6 +16,8 @@ Pour un traitement mis en œuvre localement dans un collège ou lycée public, l
 
 ## 2. Borne et accès du personnel
 
+L’adresse principale de TiceCDI ouvre directement la **connexion à l’espace personnel** (avec un lien vers le planning s’il est public). La borne n’y est plus proposée : elle s’ouvre par son adresse `/borne` ou son lien de borne permanent.
+
 | Habilitation | Peut effectuer |
 | --- | --- |
 | Vie scolaire | Consulter les présences, selon le droit attribué. |
@@ -51,7 +53,7 @@ Dans le planning, chaque créneau porte la case **Accepter les élèves au CDI p
 
 ### Affichage de la borne
 
-Dans **Réglages et horaires → Affichage de la borne** : places libres en grand (avec une capacité renseignée), planning du jour, animation de lecture, durée de la confirmation plein écran, annonces en couleur (six au maximum, à tour de rôle), règles du CDI (une par ligne), écran de repos (délai de 30 secondes à 10 minutes) et thème (clair, sombre ou sombre entre deux heures). Les changements s’appliquent sur la borne en quelques secondes, sans la recharger.
+Dans **Réglages et horaires → Affichage de la borne** : places libres en grand (avec une capacité renseignée), planning du jour, animation de lecture, durée de la confirmation plein écran, annonces en couleur (six au maximum, à tour de rôle), règles du CDI (une par ligne), écran de repos (délai de 30 secondes à 10 minutes) thème (clair, sombre ou sombre entre deux heures) et **couleur de la borne** (bleu, rose, rouge, vert, jaune, orange, violet, turquoise ou arc-en-ciel, par exemple pour Octobre rose ou le Parcours du cœur ; le thème sombre en garde une teinte). Les changements s’appliquent sur la borne en quelques secondes, sans la recharger.
 
 ### Installer la borne comme application
 

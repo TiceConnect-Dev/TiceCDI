@@ -31,18 +31,6 @@ function header(area = "home", canActivate = false) {
 }
 
 const footer = '<footer class="footer"><div class="wrap footer-inner"><b>TiceCDI</b><span>Une application de TiceConnect</span></div></footer>';
-function home() {
-  app.innerHTML=`<div class="kiosk-page">${header()}<main class="wrap kiosk" id="main">
-    <section class="panel panel-body home-card">
-      <h1>${brand(false,true)}</h1><p class="home-subtitle">Présences, planning et fréquentation du CDI</p>
-      <nav class="button-row" aria-label="Accès à TiceCDI">
-        <a class="btn primary" href="${urlFor("/borne")}">Borne du CDI</a>
-        <a class="btn secondary" href="${urlFor("/gestion")}">Espace personnel</a>
-        <a class="btn secondary" href="${urlFor("/planning-ecran")}" id="home-planning" hidden>Planning</a>
-      </nav></section></main>${footer}</div>`;
-  api("/notice").then(data=>{$("#home-planning").hidden=!data.public_planning;}).catch(()=>{});
-}
-
 function kiosk() {
   // Borne élèves : page plein écran, sobre, tactile, sans liens vers l’espace du personnel.
   app.innerHTML=`<div class="borne" id="main">
@@ -85,7 +73,7 @@ function kiosk() {
   const clockFormat=new Intl.DateTimeFormat("fr-FR",{hour:"2-digit",minute:"2-digit",timeZone:"Europe/Paris"});
   const dateFormat=new Intl.DateTimeFormat("fr-FR",{weekday:"long",day:"numeric",month:"long",timeZone:"Europe/Paris"});
   const hourFormat=new Intl.DateTimeFormat("fr-FR",{hour:"numeric",hourCycle:"h23",timeZone:"Europe/Paris"});
-  let display={show_places:true,show_planning:true,scan_animation:true,confirm_seconds:4,announcements:[],rules:[],idle_enabled:true,idle_delay:60,theme:"clair",dark_from:17,dark_to:8};
+  let display={show_places:true,show_planning:true,scan_animation:true,confirm_seconds:4,announcements:[],rules:[],idle_enabled:true,idle_delay:60,theme:"clair",color:"bleu",dark_from:17,dark_to:8};
   let state={activated:false,open:false,places:null,capacity:null,occupied:0,today:null};
   const tick=()=>{
     const now=new Date();
@@ -99,6 +87,7 @@ function kiosk() {
     const {theme,dark_from:from,dark_to:to}=display;
     const dark=theme==="sombre" || (theme==="horaire" && (from===to ? false : from<to ? hour>=from && hour<to : hour>=from || hour<to));
     root.classList.toggle("borne-dark",dark);
+    if(root.dataset.color!==(display.color||"bleu")) root.dataset.color=display.color||"bleu";
   }
   const form=$("#entry-form"), input=$("#entry-input"), two=$("#two-hours"), message=$("#entry-message");
   const results=$("#name-results");
@@ -421,7 +410,7 @@ function kioskApp() {
 function login(status) {
   const heading = status.setup ? "Configurer TiceCDI" : "Connexion à TiceCDI";
   app.innerHTML = `<div class="login-page">${header("login")}
-    <main class="wrap login-layout" id="main"><nav class="crumb" aria-label="Fil d’Ariane"><a href="${urlFor("/")}">Accueil</a>${icon("chevron")} <span>Espace personnel</span></nav>
+    <main class="wrap login-layout" id="main">
     <section class="panel login-card">${box("lock")}<h1>${heading}</h1><p class="subtle">${status.setup ? "Créez le premier compte administrateur du CDI." : "Connectez-vous avec le compte fourni par votre administrateur."}</p>
     <form id="login-form" class="stack">
       ${status.setup && status.keyRequired ? '<label class="field"><span>Clé d’installation</span><input name="key" type="password" required autocomplete="off"><small>La clé est dans les journaux Docker ou dans le dossier privé de l’installation PHP.</small></label>' : ""}
@@ -436,7 +425,9 @@ function login(status) {
       <div id="login-error" aria-live="polite" hidden></div>
       <button class="btn primary" type="submit">${icon(status.setup ? "check" : "login")} ${status.setup ? "Créer mon compte" : "Se connecter"}</button>
       ${!status.setup && status.sso?.enabled ? `<div class="sso-divider"><span>ou</span></div><a class="btn secondary sso-button" id="sso-link" href="${urlFor("/api/auth/sso/start")}">${icon("shield")} Se connecter avec ${e(status.sso.label)}</a>` : ""}
-    </form></section></main>${footer}</div>`;
+    </form></section>
+    <p class="login-planning" id="login-planning" hidden><a href="${urlFor("/planning-ecran")}">${icon("calendar")} Voir le planning du CDI</a></p></main>${footer}</div>`;
+  if (!status.setup) api("/notice").then(data=>{ if($("#login-planning")) $("#login-planning").hidden=!data.public_planning; }).catch(()=>{});
   const params = new URLSearchParams(location.search);
   const intro = params.get("sso") === "echec" ? ["La connexion par l’ENT a échoué ou aucun compte TiceCDI ne correspond à votre identifiant. Contactez l’administrateur du CDI.", "error"]
     : params.has("expire") ? ["Votre session a expiré. Reconnectez-vous.", ""] : null;
@@ -844,6 +835,10 @@ const announceRow = (item = { text:"", tone:"info" }) => `<div class="announce-r
   <input class="input" name="announce-text" maxlength="160" value="${e(item.text)}" placeholder="Ex. Nouveaux mangas au rayon BD" aria-label="Texte de l’annonce">
   <select class="input" name="announce-tone" aria-label="Couleur de l’annonce">${tones.map(([value,label]) => `<option value="${value}" ${item.tone===value?"selected":""}>${label}</option>`).join("")}</select>
   ${button("Retirer","trash",'data-remove-announce',"secondary tiny")}</div>`;
+// Couleurs de la borne : fond, écran de repos et accents de la carte (campagnes de sensibilisation).
+const borneColors = [["bleu","Bleu","Sidaction · couleur par défaut"],["rose","Rose","Octobre rose"],["rouge","Rouge","Parcours du cœur"],
+  ["vert","Vert","Non au harcèlement"],["jaune","Jaune","Pièces jaunes"],["orange","Orange","Orange Day · violences faites aux femmes"],
+  ["violet","Violet","8 mars · droits des femmes"],["turquoise","Turquoise","Semaine du développement durable"],["arc-en-ciel","Arc-en-ciel","17 mai · contre l’homophobie"]];
 function displayPanel(d) {
   const hours = (selected) => Array.from({ length:24 }, (_, h) => `<option value="${h}" ${h===selected?"selected":""}>${h} h</option>`).join("");
   const delays = [[30,"30 secondes"],[60,"1 minute"],[120,"2 minutes"],[300,"5 minutes"],[600,"10 minutes"]];
@@ -867,6 +862,12 @@ function displayPanel(d) {
             <label class="field"><span>Jusqu’à</span><select class="input" name="dark_to">${hours(d.dark_to)}</select></label></div>
         </fieldset>
       </div>
+      <fieldset class="settings-options"><legend>Couleur de la borne</legend>
+        <p class="hint">Change le fond de la borne et de l’écran de repos, par exemple pour une campagne de sensibilisation. Le thème sombre en garde une teinte.</p>
+        <div class="color-grid" role="radiogroup" aria-label="Couleur de la borne">${borneColors.map(([value,label,event]) => `<label class="color-choice">
+          <input type="radio" name="color" value="${value}" ${(d.color ?? "bleu")===value?"checked":""}><span class="borne-swatch borne-color-${value}" aria-hidden="true"></span>
+          <span><b>${label}</b><small>${event}</small></span></label>`).join("")}</div>
+      </fieldset>
       <fieldset class="settings-options"><legend>Annonces</legend>
         <p class="hint">Six au maximum, affichées à tour de rôle (8 secondes chacune). La couleur indique le type d’annonce.</p>
         <div class="announce-list" id="announce-list">${d.announcements.map(announceRow).join("")}</div>
@@ -891,7 +892,7 @@ function bindDisplayPanel() {
     const data = {
       show_places:form.elements.show_places.checked, show_planning:form.elements.show_planning.checked, scan_animation:form.elements.scan_animation.checked,
       confirm_seconds:Number(form.elements.confirm_seconds.value), idle_enabled:form.elements.idle_enabled.checked, idle_delay:Number(form.elements.idle_delay.value),
-      theme:form.elements.theme.value, dark_from:Number(form.elements.dark_from.value), dark_to:Number(form.elements.dark_to.value),
+      theme:form.elements.theme.value, color:form.elements.color.value || "bleu", dark_from:Number(form.elements.dark_from.value), dark_to:Number(form.elements.dark_to.value),
       announcements:[...list.querySelectorAll(".announce-row")].map((row) => ({ text:row.querySelector("input").value, tone:row.querySelector("select").value })).filter((item) => item.text.trim()),
       rules:form.elements.rules.value.split("\n").map((rule) => rule.trim()).filter(Boolean).slice(0, 6),
     };
@@ -1320,8 +1321,9 @@ function actionHandler(event) {
 }
 
 async function start() {
-  const pathname = routePath();
-  if (pathname==="/") {home();return;}
+  let pathname = routePath();
+  // Accueil : directement la connexion à l’espace personnel (la borne garde ses propres adresses).
+  if (pathname==="/") { history.replaceState(null,"",urlFor("/connexion")); pathname="/connexion"; }
   if (pathname==="/notice") {await renderNotice(app,header(),footer);return;}
   if (pathname.replace(/\/$/,"") === "/planning-ecran") { renderScreen(app); return; }
   if (!(pathname === "/connexion" || pathname.startsWith("/gestion"))) { kiosk(); return; }

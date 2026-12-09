@@ -255,7 +255,7 @@ function cardCode(mixed $value): string
 /** Affichage de la borne (v1.13) : réglages visuels validés. Même règle que cdi/display.mjs. */
 const DISPLAY_DEFAULTS = ['show_places' => true, 'show_planning' => true, 'scan_animation' => true, 'confirm_seconds' => 4,
     'announcements' => [], 'rules' => ['Travail calme et respect de chacun', 'Ni nourriture ni boisson', 'Téléphone rangé'],
-    'idle_enabled' => true, 'idle_delay' => 60, 'theme' => 'clair', 'dark_from' => 17, 'dark_to' => 8];
+    'idle_enabled' => true, 'idle_delay' => 60, 'theme' => 'clair', 'color' => 'bleu', 'dark_from' => 17, 'dark_to' => 8];
 
 function displayText(mixed $value, int $limit): string
 {
@@ -290,6 +290,12 @@ function checkDisplay(mixed $data): array
             fail(400, 'Choisissez un thème.');
         }
         $out['theme'] = $data['theme'];
+    }
+    if (array_key_exists('color', $data)) {
+        if (!in_array($data['color'], ['bleu', 'rose', 'rouge', 'vert', 'jaune', 'orange', 'violet', 'turquoise', 'arc-en-ciel'], true)) {
+            fail(400, 'Choisissez une couleur de borne.');
+        }
+        $out['color'] = $data['color'];
     }
     if (array_key_exists('announcements', $data)) {
         if (!is_array($data['announcements']) || count($data['announcements']) > 6) {

@@ -613,10 +613,11 @@ async function devicesTest(host) {
   const kiosk=(path,body)=>fetch(host.route("/api/borne/"+path),{method:"POST",headers:{"Content-Type":"application/json",Cookie:device},body:JSON.stringify(body)});
   // Affichage de la borne : réglages validés et transmis à la borne avec le planning du jour.
   await host.patch("/gestion/borne/affichage",{announcements:[{text:"Test",tone:"rose"}]},host.admin,400);
-  const shown=await host.patch("/gestion/borne/affichage",{announcements:[{text:"  Nouveaux livres  ",tone:"evenement"}],theme:"horaire",idle_delay:120});
-  assert.deepEqual(shown.announcements,[{text:"Nouveaux livres",tone:"evenement"}]); assert.equal(shown.theme,"horaire");
+  await host.patch("/gestion/borne/affichage",{color:"fuchsia"},host.admin,400);
+  const shown=await host.patch("/gestion/borne/affichage",{announcements:[{text:"  Nouveaux livres  ",tone:"evenement"}],theme:"horaire",color:"rose",idle_delay:120});
+  assert.deepEqual(shown.announcements,[{text:"Nouveaux livres",tone:"evenement"}]); assert.equal(shown.theme,"horaire"); assert.equal(shown.color,"rose");
   const kioskState=await (await fetch(host.route("/api/borne/reglages"),{headers:{Cookie:device}})).json();
-  assert.equal(kioskState.display.idle_delay,120); assert.ok(Array.isArray(kioskState.today.rows) && Array.isArray(kioskState.today.hours));
+  assert.equal(kioskState.display.idle_delay,120); assert.equal(kioskState.display.color,"rose"); assert.ok(Array.isArray(kioskState.today.rows) && Array.isArray(kioskState.today.hours));
   let search=await (await kiosk("recherche",{q:"z"})).json();
   assert.equal(search.rows.length,0); assert.equal(search.short,true);
   search=await (await kiosk("recherche",{q:"ze"})).json(); // deux lettres suffisent
