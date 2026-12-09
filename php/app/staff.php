@@ -101,6 +101,24 @@ function compactKey(string $value): string
     return preg_replace('/[^\p{L}\p{N}]+/u', '', normalize($value)) ?? '';
 }
 
+/** Plusieurs disciplines sur une ligne (Pronote…) : gardées tant qu’elles tiennent en 60 caractères. */
+function shortRole(mixed $value): string
+{
+    $role = clean($value);
+    if (mb_strlen($role, 'UTF-8') <= 60) {
+        return $role;
+    }
+    $kept = '';
+    foreach (array_filter(preg_split('/\s*[,;\/|]\s*/u', $role) ?: [], static fn ($part) => $part !== '') as $part) {
+        $next = $kept === '' ? $part : $kept . ', ' . $part;
+        if (mb_strlen($next, 'UTF-8') > 58) {
+            break;
+        }
+        $kept = $next;
+    }
+    return $kept !== '' ? $kept . (mb_strlen($kept, 'UTF-8') < mb_strlen($role, 'UTF-8') ? '…' : '') : mb_substr($role, 0, 59, 'UTF-8') . '…';
+}
+
 function importStaff(Store $db, array $me, array $data): array
 {
     $kind = staffKind($data['kind'] ?? null);
@@ -128,7 +146,7 @@ function importStaff(Store $db, array $me, array $data): array
                 fail(400, 'Ligne invalide.');
             }
             $s = studentData($raw);
-            $role = staffRole($raw['role'] ?? null, $kind);
+            $role = shortRole($raw['role'] ?? null);
             $key = $s['external_id'] !== null ? 'ref:' . $s['external_id'] : 'name:' . $s['name_key'];
             if (isset($seen[$key])) {
                 ++$skipped;

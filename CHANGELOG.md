@@ -1,5 +1,10 @@
 # Journal des versions
 
+## v1.20.1 · Import des profs avec plusieurs disciplines
+
+- Import des profs : une ligne avec plusieurs disciplines (export Pronote…) n’est plus refusée. Les disciplines sont gardées tant qu’elles tiennent en 60 caractères, suivies de « … » si besoin.
+- Le résumé avant import s’affiche comme une information ; il indique clairement quand des lignes restent à corriger dans le fichier.
+
 ## v1.20.0 · Profs et personnels, accompagnateurs et analyse détaillée
 
 - **Profs et personnels** (Élèves et classes) : fiches des professeurs (discipline, classes) et des personnels (fonction), carte CDI dans **Codes-barres**, pointage à la borne par carte ou par nom **sans prendre de place** sur la jauge. Ajout, modification, retrait et réactivation ; jamais touchés par le passage d’année.
