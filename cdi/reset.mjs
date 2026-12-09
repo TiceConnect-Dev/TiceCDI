@@ -24,11 +24,13 @@ export function resetStatements(m, plan) {
   const { targets, from, to, start, end } = plan, has = (target) => targets.includes(target), list = [];
   if (has("statistiques")) list.push(
     m.stmt("DELETE FROM daily_statistics WHERE day BETWEEN ? AND ?", from, to),
-    m.stmt("DELETE FROM archived_breakdown WHERE day BETWEEN ? AND ?", from, to));
+    m.stmt("DELETE FROM archived_breakdown WHERE day BETWEEN ? AND ?", from, to),
+    m.stmt("DELETE FROM archived_facts WHERE day BETWEEN ? AND ?", from, to));
   if (has("passages")) list.push(m.stmt("DELETE FROM visits WHERE starts_at>=? AND starts_at<?", start, end));
   if (has("appels")) list.push(
     m.stmt("UPDATE visits SET attendance_id=NULL WHERE attendance_id IN (SELECT id FROM attendance WHERE started_at>=? AND started_at<?)", start, end),
     m.stmt("DELETE FROM attendance_members WHERE attendance_id IN (SELECT id FROM attendance WHERE started_at>=? AND started_at<?)", start, end),
+    m.stmt("DELETE FROM attendance_staff WHERE attendance_id IN (SELECT id FROM attendance WHERE started_at>=? AND started_at<?)", start, end),
     m.stmt("DELETE FROM attendance WHERE started_at>=? AND started_at<?", start, end));
   if (has("alertes")) list.push(m.stmt("DELETE FROM kiosk_events WHERE at>=? AND at<?", start, end));
   if (has("journal")) list.push(m.stmt("DELETE FROM audit_log WHERE at>=? AND at<?", start, end));

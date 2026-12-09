@@ -67,9 +67,10 @@ function sessions(Store $db, int $clock): array
 {
     return $db->all("SELECT a.*,count(am.student_id) AS total,sum(CASE WHEN am.status IN('present','retard') THEN 1 ELSE 0 END) AS present,
         sum(CASE WHEN am.status='absent' THEN 1 ELSE 0 END) AS absent,sum(CASE WHEN am.status='attente' THEN 1 ELSE 0 END) AS waiting,
-        (SELECT count(*) FROM visits v WHERE v.attendance_id=a.id AND " . ACTIVE_VISIT . ') AS active
+        (SELECT count(*) FROM visits v WHERE v.attendance_id=a.id AND " . ACTIVE_VISIT . ") AS active,
+        (SELECT group_concat(name,', ') FROM (SELECT name FROM attendance_staff WHERE attendance_id=a.id ORDER BY position)) AS staff_names
         FROM attendance a LEFT JOIN attendance_members am ON am.attendance_id=a.id GROUP BY a.id
-        ORDER BY a.started_at DESC,a.id DESC LIMIT 200', $clock);
+        ORDER BY a.started_at DESC,a.id DESC LIMIT 200", $clock);
 }
 
 function sessionDetail(Store $db, string $id, int $clock): array
@@ -82,6 +83,7 @@ function sessionDetail(Store $db, string $id, int $clock): array
         WHERE v.attendance_id=am.attendance_id AND v.student_id=am.student_id AND ' . ACTIVE_VISIT . ') AS active,
         (SELECT min(v.starts_at) FROM visits v WHERE v.attendance_id=am.attendance_id AND v.student_id=am.student_id) AS arrived_at
         FROM attendance_members am WHERE am.attendance_id=? ORDER BY am.last_name,am.first_name,am.student_id', $clock, $id);
+    $session['staff'] = $db->all('SELECT staff_id,name,role,position FROM attendance_staff WHERE attendance_id=? ORDER BY position', $id);
     return compact('session', 'rows');
 }
 
@@ -121,6 +123,7 @@ function startAttendance(Store $db, array $me, array $data, int $clock): array
         fail(409, 'Ce créneau ne correspond pas à un cours ou une activité du jour pour ce groupe.');
     }
     $title = $plan['title'] ?? (clean($data['title'] ?? null) === '' ? $group['name'] : label($data['title'], 'Le titre de la séance', 80));
+    $staff = checkedCompanions($db, $data['staff_ids'] ?? null);
     $db->run('INSERT INTO attendance (id,plan_id,roster_kind,roster_id,roster_name,title,started_at,duration,actor) VALUES (?,?,?,?,?,?,?,?,?)',
         $id, $planId, $kind, $rosterId, $group['name'], $title, $clock, $duration, $me['name']);
     audit($db, $me, 'seances', 'Ouverture de la fiche d’appel', $title, null,
@@ -147,6 +150,32 @@ function startAttendance(Store $db, array $me, array $data, int $clock): array
         $db->run('INSERT INTO attendance_members VALUES (?,?,?,?,?,?)',
             $id, $student, $row['first_name'], $row['last_name'], $row['class_name'], $status);
     }
+    // Profs ou personnels qui accompagnent la classe : inscrits sur la fiche et présents au CDI (sans prendre de place).
+    foreach ($staff as $person) {
+        $db->run('INSERT INTO attendance_staff (attendance_id,staff_id,name,role,position) VALUES (?,?,?,?,?)',
+            $id, $person['id'], $person['name'], $person['role'], $person['position']);
+        if (!activePresence($db, $person['id'], $clock)) {
+            $class = $db->one('SELECT c.name FROM students s JOIN classes c ON c.id=s.class_id WHERE s.id=?', $person['id'])['name'];
+            addPresence($db, $person['id'], $clock, $expires, $kind, $class, $id);
+        }
+    }
+    return sessionDetail($db, $id, $clock);
+}
+
+/** Correction des accompagnateurs d'une fiche (liste seule : les présences déjà enregistrées ne changent pas). */
+function changeCompanions(Store $db, array $me, string $id, array $body, int $clock): array
+{
+    $session = $db->one('SELECT id,title FROM attendance WHERE id=?', $id);
+    if (!$session) {
+        fail(404, 'Fiche d’appel introuvable.');
+    }
+    $staff = checkedCompanions($db, $body['staff_ids'] ?? []);
+    $db->run('DELETE FROM attendance_staff WHERE attendance_id=?', $id);
+    foreach ($staff as $person) {
+        $db->run('INSERT INTO attendance_staff (attendance_id,staff_id,name,role,position) VALUES (?,?,?,?,?)',
+            $id, $person['id'], $person['name'], $person['role'], $person['position']);
+    }
+    audit($db, $me, 'seances', 'Modification des accompagnateurs', $session['title'], null, ['accompagnateurs' => count($staff)]);
     return sessionDetail($db, $id, $clock);
 }
 

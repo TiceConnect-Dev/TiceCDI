@@ -958,3 +958,21 @@ body.is-navigating::before{content:"";position:fixed;top:0;left:0;z-index:50;hei
 .login-planning{margin:16px 0 0;text-align:center}
 .login-planning a{display:inline-flex;align-items:center;gap:8px;font-weight:600}
 .login-planning .icon{width:18px;height:18px}
+
+/* ── Profs et personnels, accompagnateurs et analyse détaillée (v1.20) ─────── */
+.segmented{display:inline-flex;gap:4px;padding:4px;border-radius:12px;background:var(--canvas);border:1px solid var(--line)}
+.segmented button{border:0;background:none;padding:8px 16px;border-radius:9px;font-weight:650;color:var(--muted);cursor:pointer}
+.segmented button[aria-selected=true]{background:var(--white,#fff);color:var(--blue);box-shadow:0 1px 4px #0000001f}
+.segmented button:focus-visible{outline:3px solid #5571e8;outline-offset:2px}
+.pill-row{display:flex;flex-wrap:wrap;gap:4px}
+.staff-classes{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:2px 12px;max-height:220px;overflow:auto;padding:4px 2px}
+.staff-classes .check-line[hidden]{display:none}
+.companion-field .input{margin:4px 0 8px}
+.companion-list{display:grid;gap:2px;max-height:210px;overflow:auto}
+.companion-list .check-line{justify-content:flex-start}
+.companion-list .check-line .pill{margin-left:auto}
+.call-companions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.call-companions>div{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.analysis-filters{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px;padding:18px;margin-bottom:16px}
+.analysis-filters .field{margin:0}
+.analysis-actions{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap}

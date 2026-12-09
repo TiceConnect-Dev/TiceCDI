@@ -3,8 +3,9 @@ declare(strict_types=1);
 
 function occupancy(Store $db, int $clock): array
 {
-    $state = $db->one('SELECT (SELECT capacity FROM kiosk_settings WHERE id=1) AS capacity,
-        (SELECT count(*) FROM visits WHERE ended_at IS NULL AND expires_at>?) AS occupied', $clock);
+    $state = $db->one("SELECT (SELECT capacity FROM kiosk_settings WHERE id=1) AS capacity,
+        (SELECT count(*) FROM visits WHERE ended_at IS NULL AND expires_at>?
+          AND student_id NOT IN (SELECT id FROM students WHERE class_id LIKE 'personnes-%')) AS occupied", $clock);
     return $state + ['places' => $state['capacity'] === null ? null : max(0, $state['capacity'] - $state['occupied'])];
 }
 
@@ -91,7 +92,7 @@ function kioskCheckIn(Store $db, array $data, int $clock): array
     if (!preg_match('/^CDI[0-9A-F]{10}$/D', $code)) {
         fail(400, 'Scanne ou saisis le code de ta carte CDI.');
     }
-    $person = $db->one('SELECT s.id,s.first_name,s.last_name,c.name AS class_name ' . PEOPLE_JOIN . ' WHERE s.active=1 AND s.code=?', $code);
+    $person = $db->one("SELECT s.id,s.first_name,s.last_name,c.name AS class_name,s.class_id LIKE 'personnes-%' AS adult " . PEOPLE_JOIN . ' WHERE s.active=1 AND s.code=?', $code);
     if (!$person) {
         fail(404, 'Carte introuvable. Vérifie le code ou adresse-toi au personnel.');
     }
@@ -104,7 +105,7 @@ function kioskCheckIn(Store $db, array $data, int $clock): array
     if ($existing) {
         return ['expires_at' => $existing['expires_at'], 'already' => true];
     }
-    if (occupancy($db, $clock)['places'] === 0) {
+    if (!$person['adult'] && occupancy($db, $clock)['places'] === 0) {
         queueKioskEvent('complet', 'Le CDI est complet : une entrée a été refusée à la borne.', 10 * 60_000);
         fail(409, 'Le CDI est complet pour le moment.');
     }
@@ -156,7 +157,7 @@ function manualArrival(Store $db, array $me, array $data, int $clock): array
     if (!is_string($student) || strlen($student) > 80 || !is_bool($two)) {
         fail(400, 'Sélectionnez un élève.');
     }
-    $person = $db->one('SELECT s.id,c.name AS class_name ' . PEOPLE_JOIN . ' WHERE s.id=? AND s.active=1', $student);
+    $person = $db->one("SELECT s.id,c.name AS class_name,s.class_id LIKE 'personnes-%' AS adult " . PEOPLE_JOIN . ' WHERE s.id=? AND s.active=1', $student);
     if (!$person) {
         fail(404, 'Élève introuvable ou fiche retirée.');
     }
@@ -172,7 +173,7 @@ function manualArrival(Store $db, array $me, array $data, int $clock): array
         return ['expires_at' => $current['expires_at'], 'already' => true];
     }
     $gauge = occupancy($db, $clock);
-    if ($gauge['places'] === 0) {
+    if ($gauge['places'] === 0 && !$person['adult']) {
         fail(409, 'Le CDI est complet (' . $gauge['capacity'] . ' places). Augmentez la capacité dans les réglages si besoin.');
     }
     $expires = fullHour($clock, $two ? 2 : 1);

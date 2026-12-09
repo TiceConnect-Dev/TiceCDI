@@ -272,6 +272,80 @@ async function exercise(host) {
   return {old,restore,recovery,id,stats};
 }
 
+// Profs et personnels (v1.20) : fiches, import, accompagnateurs, jauge, analyse détaillée et archivage anonyme.
+async function staffTest(host) {
+  const db=new DatabaseSync(join(host.data,"cdi.sqlite"));
+  assert.ok((await host.get("/gestion/classes")).rows.every(row=>!row.id.startsWith("personnes-")));
+  assert.ok((await host.get("/gestion/classes?personnels=1")).rows.some(row=>row.id==="personnes-prof"));
+  await host.post("/gestion/import",{rows:[{first_name:"Ana",last_name:"Equipe",class_name:"6e Equipe"},{first_name:"Bob",last_name:"Equipe",class_name:"6e Equipe"}]});
+  const group=(await host.get("/gestion/classes")).rows.find(row=>row.name==="6e Equipe");
+  await host.post("/gestion/personnels",{kind:"intrus",first_name:"A",last_name:"B"},host.admin,400);
+  const prof=(await host.post("/gestion/personnels",{kind:"prof",first_name:"Marie",last_name:"Prof",role:"Mathématiques",class_ids:[group.id]})).id;
+  await host.post("/gestion/eleves",{first_name:"X",last_name:"Y",class_id:"personnes-prof"},host.admin,400);
+  await host.patch("/gestion/eleves/"+prof,{first_name:"X",last_name:"Y",class_id:group.id},host.admin,404);
+  assert.equal((await host.post("/gestion/personnels/import",{kind:"personnel",preview:true,rows:[{first_name:"Sonia",last_name:"Cpe",role:"CPE",external_id:"STS-9"}]})).added,1);
+  await host.post("/gestion/personnels/import",{kind:"personnel",rows:[{first_name:"Sonia",last_name:"Cpe",role:"CPE",external_id:"STS-9"}]});
+  assert.equal((await host.post("/gestion/personnels/import",{kind:"personnel",rows:[{first_name:"Sonia",last_name:"Cpe",role:"CPE principale",external_id:"STS-9"}]})).updated,1);
+  const imported=await host.post("/gestion/personnels/import",{kind:"prof",rows:[{first_name:"Luc",last_name:"Svt",role:"SVT",classes:"6E EQUIPE, 9Z"}]});
+  assert.equal(imported.unknown_classes,1);
+  const staff=(await host.get("/gestion/personnels?kind=personnel")).rows;
+  assert.deepEqual(staff.map(row=>[row.last_name,row.role]),[["Cpe","CPE principale"]]);
+  assert.ok(staff[0].code.startsWith("CDI"));
+  const profs=(await host.get("/gestion/personnels?kind=prof")).rows;
+  assert.deepEqual(profs.map(row=>[row.last_name,row.classes.map(item=>item.name)]),[["Prof",["6e Equipe"]],["Svt",["6e Equipe"]]]);
+  assert.ok(!(await host.post("/gestion/eleves/recherche",{q:"prof"})).rows.some(row=>row.id===prof));
+  assert.ok((await host.get("/gestion/eleves?badges=1&class=personnes-prof")).rows.some(row=>row.id===prof));
+  const companions=(await host.get("/gestion/personnels/accompagnateurs?class="+group.id)).rows;
+  assert.deepEqual(companions.slice(0,2).map(row=>row.suggested),[true,true]);
+  assert.equal(companions.find(row=>row.last_name==="Cpe").suggested,false);
+  // Fiche d'appel avec accompagnateur : le prof est présent, sans prendre de place.
+  const pupils=(await host.get("/gestion/seances/effectif?kind=classe&id="+group.id)).rows;
+  const before=(await host.get("/gestion/presences")).occupied;
+  await host.post("/gestion/seances",{kind:"classe",roster_id:group.id,duration:60,request_id:crypto.randomUUID(),student_ids:pupils.map(row=>row.id),staff_ids:["inconnu"]},host.admin,409);
+  const session=(await host.post("/gestion/seances",{kind:"classe",roster_id:group.id,duration:60,request_id:crypto.randomUUID(),student_ids:pupils.map(row=>row.id),staff_ids:[prof]})).session;
+  assert.deepEqual(session.staff.map(row=>[row.name,row.role]),[["Marie Prof","Mathématiques"]]);
+  const live=await host.get("/gestion/presences");
+  assert.ok(live.rows.some(row=>row.student_id===prof));
+  assert.equal(live.occupied,before+2);
+  assert.match((await host.get("/gestion/seances")).rows.find(row=>row.id===session.id).staff_names,/Marie Prof/);
+  assert.equal((await host.patch("/gestion/seances/"+session.id+"/accompagnateurs",{staff_ids:[]})).session.staff.length,0);
+  assert.equal((await host.patch("/gestion/seances/"+session.id+"/accompagnateurs",{staff_ids:[prof]})).session.staff.length,1);
+  // CDI complet pour les élèves : un personnel entre quand même à la borne.
+  const settings=await host.get("/gestion/reglages");
+  const kiosk={open:settings.open,second_hour:settings.second_hour,message:settings.message??"",hide_weekend:Boolean(settings.hide_weekend)};
+  await host.patch("/gestion/reglages",{...kiosk,capacity:live.occupied});
+  const device=(await host.call("/gestion/borne/activation",{method:"POST",body:{}})).cookies.find(c=>c.startsWith("cdi_device="));
+  assert.equal((await host.call("/borne/auto",{method:"POST",body:{code:staff[0].code},session:device})).payload.already,false);
+  await host.patch("/gestion/reglages",{...kiosk,capacity:null});
+  // Analyse détaillée : public, prof accompagnateur, discipline et fonction.
+  const day=parisClock(Date.now()).day;
+  const cube=(await host.get("/gestion/statistiques/analyse?from="+day+"&to="+day)).rows;
+  assert.ok(cube.some(row=>row.public==="eleve" && row.prof==="Marie Prof" && row.role==="Mathématiques" && row.source==="classe" && row.class_label==="6e Equipe"));
+  assert.ok(cube.some(row=>row.public==="prof" && row.role==="Mathématiques" && row.class_label===""));
+  assert.ok(cube.some(row=>row.public==="personnel" && row.role==="CPE principale"));
+  await host.get("/gestion/statistiques/analyse?from="+day+"&to="+shiftDay(day,1),host.admin,400);
+  // Archivage : passages et fiche décalés de trois jours, puis purge → compteurs anonymes conservés.
+  const ids=[prof,staff[0].id,...pupils.map(row=>row.id)];
+  const shift=3*86400000;
+  db.prepare("UPDATE visits SET starts_at=starts_at-?,expires_at=expires_at-?,ended_at=coalesce(ended_at,expires_at)-? WHERE student_id IN (SELECT value FROM json_each(?))").run(shift,shift,shift,JSON.stringify(ids));
+  db.prepare("UPDATE attendance SET started_at=started_at-?,ended_at=started_at-?+60000 WHERE id=?").run(shift,shift,session.id);
+  const past=shiftDay(day,-3);
+  if(host.kind==="php") execFileSync(php,[join(host.web,host.prefix.slice(1),"app","maintenance.php"),host.web],{env:host.env,encoding:"utf8"});
+  else await host.post("/gestion/confidentialite/purge",{});
+  assert.equal(db.prepare("SELECT count(*) AS n FROM visits WHERE student_id IN (SELECT value FROM json_each(?))").get(JSON.stringify(ids)).n,0);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM attendance_staff WHERE attendance_id=?").get(session.id).n,0);
+  const archived=(await host.get("/gestion/statistiques/analyse?from="+past+"&to="+past)).rows;
+  assert.equal(archived.filter(row=>row.prof==="Marie Prof").reduce((total,row)=>total+row.visits,0),2);
+  assert.deepEqual([...new Set(archived.map(row=>row.public))].sort(),["eleve","personnel","prof"]);
+  assert.ok(db.prepare("SELECT count(*) AS n FROM archived_facts WHERE day=?").get(past).n>0);
+  // Fiche retirée puis réactivée.
+  await host.call("/gestion/personnels/"+prof,{method:"DELETE"});
+  assert.ok(!(await host.get("/gestion/personnels?kind=prof")).rows.some(row=>row.id===prof));
+  await host.patch("/gestion/personnels/"+prof,{first_name:"Marie",last_name:"Prof",role:"Mathématiques",reactivate:true});
+  assert.ok((await host.get("/gestion/personnels?kind=prof")).rows.some(row=>row.id===prof));
+  db.close();
+}
+
 async function verifyLayout(hosts) {
   if(!process.env.TICECDI_BROWSER) return;
   const {chromium}=await import(pathToFileURL(process.env.TICECDI_BROWSER).href);
@@ -823,6 +897,7 @@ try {
   await kioskCodeTest(node); await kioskCodeTest(phpHost);
   await kioskLinkTest(node); await kioskLinkTest(phpHost);
   await viewRightsTest(node); await viewRightsTest(phpHost);
+  await staffTest(node); await staffTest(phpHost);
   const idp=await identityProvider();
   try { await connectionSettingsTest(node,idp); await connectionSettingsTest(phpHost,idp); } finally { idp.close(); }
   assert.ok((await node.post("/gestion/sauvegarde",{backup:p.old,phrase:secret},n.restore)).token);
@@ -834,7 +909,7 @@ try {
   await recoveryHost.get("/gestion/dossier/"+n.id, recoveryHost.admin,404);
   assert.equal((await recoveryHost.get(n.stats)).visits,6);
   await verifyLayout([node,phpHost]);
-  console.log("OK · Node et PHP HTTP, migration, activation, rôles, échéances, purge et totaux, restauration, notices, licence, logos, en-têtes de sécurité, double authentification, sessions, connexion ENT, règles de connexion, postes de borne, activation par code, lien de borne, recherche par nom, suppression de classe, droits de consultation et d’export.");
+  console.log("OK · Node et PHP HTTP, migration, activation, rôles, échéances, purge et totaux, restauration, notices, licence, logos, en-têtes de sécurité, double authentification, sessions, connexion ENT, règles de connexion, postes de borne, activation par code, lien de borne, recherche par nom, profs et personnels, analyse détaillée, suppression de classe, droits de consultation et d’export.");
 } catch(error){
   console.error(output);
   throw error;

@@ -152,10 +152,14 @@ function classesResource(Store $db, string $method, ?string $id, array $me): arr
     if ($method === 'GET' && $id === null) {
         need($me, 'classes', 'classes_voir', 'eleves', 'eleves_voir', 'badges', 'import', 'presence', 'sorties', 'arrivees', 'seances_voir',
             'planning', 'planning_voir', 'groupes', 'groupes_voir', 'exclusions', 'exclusions_voir', 'dossiers_voir', 'donnees');
-        return ['rows' => $db->all('SELECT c.id,c.name,(SELECT count(*) FROM students s
-            WHERE s.class_id=c.id AND s.active=1) AS total FROM classes c ORDER BY c.normalized')];
+        return ['rows' => $db->all("SELECT c.id,c.name,(SELECT count(*) FROM students s
+            WHERE s.class_id=c.id AND s.active=1) AS total FROM classes c WHERE ?=1 OR c.id NOT LIKE 'personnes-%' ORDER BY c.normalized",
+            q('personnels') === '1' ? 1 : 0)];
     }
     need($me, 'classes');
+    if ($id !== null && str_starts_with($id, 'personnes-')) {
+        fail(409, 'Les classes Professeurs et Personnels sont réservées.');
+    }
     if ($method === 'DELETE' && $id !== null) {
         // Les élèves actifs vont dans la classe choisie ; les fiches retirées rejoignent « Anciens élèves » si aucune classe n’est choisie.
         $current = $db->one('SELECT name,(SELECT count(*) FROM students WHERE class_id=c.id AND active=1) AS active,
@@ -229,7 +233,7 @@ function studentsResource(Store $db, string $method, ?string $id, array $me, int
         $extra = $badges ? ',s.code' : '';
         $external = !$badges && $canEdit ? ',s.external_id' : '';
         return ['rows' => $db->all('SELECT ' . PERSON_COLUMNS . $extra . $external . ' ' . PEOPLE_JOIN .
-            " WHERE s.active=? AND (?='' OR s.class_id=?) $where ORDER BY s.last_name,s.first_name,c.name LIMIT 5000",
+            " WHERE s.active=? AND ((?='' AND s.class_id NOT LIKE 'personnes-%') OR s.class_id=?) $where ORDER BY s.last_name,s.first_name,c.name LIMIT 5000",
             $active, $class, $class, ...$search)];
     }
     need($me, 'eleves');
@@ -237,8 +241,11 @@ function studentsResource(Store $db, string $method, ?string $id, array $me, int
         $data = requestData();
         $s = studentData($data);
         $class = clean($data['class_id'] ?? null);
-        if (!$db->one('SELECT id FROM classes WHERE id=?', $class)) {
+        if (str_starts_with($class, 'personnes-') || !$db->one('SELECT id FROM classes WHERE id=?', $class)) {
             fail(400, 'Sélectionnez une classe existante.');
+        }
+        if ($id !== null && $db->one("SELECT id FROM students WHERE id=? AND class_id LIKE 'personnes-%'", $id)) {
+            fail(404, 'Élève introuvable.');
         }
         if ($s['external_id'] !== null &&
             $db->one('SELECT id FROM students WHERE external_id=? AND id<>?', $s['external_id'], $id ?? '')) {
@@ -381,7 +388,7 @@ function rollYear(Store $db, array $me, array $body, int $clock, string $day): a
         return ['errors' => $errors];
     }
     $previous = $db->all('SELECT s.*,c.name AS class_name,c.normalized AS class_key ' . PEOPLE_JOIN .
-        ' ORDER BY s.last_name,s.first_name,s.id');
+        " WHERE s.class_id NOT LIKE 'personnes-%' ORDER BY s.last_name,s.first_name,s.id");
     $existing = $leaving = $newcomers = $moves = [];
     $reactivated = 0;
     $slim = static fn ($row) => array_intersect_key($row, array_flip(['first_name', 'last_name', 'class_name']));
@@ -419,7 +426,7 @@ function rollYear(Store $db, array $me, array $body, int $clock, string $day): a
     }
     $db->run('INSERT INTO school_year (label,transition_id,opened_at,actor) VALUES (?,?,?,?)', $to, uid(), $clock, $me['name']);
     $db->run('INSERT INTO school_year_members (year_label,student_id,first_name,last_name,class_name)
-        SELECT ?,s.id,s.first_name,s.last_name,c.name ' . PEOPLE_JOIN . ' WHERE s.active=1', $from);
+        SELECT ?,s.id,s.first_name,s.last_name,c.name ' . PEOPLE_JOIN . " WHERE s.active=1 AND s.class_id NOT LIKE 'personnes-%'", $from);
     $db->run('UPDATE school_year SET closed_at=? WHERE label=?', $clock, $from);
     foreach ($previous as $s) {
         if ($s['active'] && ($s['external_id'] === null || !isset($incoming[$s['external_id']]))) {

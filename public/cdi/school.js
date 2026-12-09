@@ -1,5 +1,6 @@
 import { api, day, e, fullName, icon, notice, time, urlFor } from "./shared.js";
 import { button, saveFile, timeLabel } from "./schedule.js";
+import { bindCompanions, companionField } from "./staff.js";
 
 const $=(q,root=document)=>root.querySelector(q);
 const $$=(q,root=document)=>[...root.querySelectorAll(q)];
@@ -40,6 +41,7 @@ export async function startCall(classes,dialogForm,options={}) {
       }).join("")}
     </select></label></div>
     ${slot?"":'<label class="field"><span>Titre de la séance <small>(facultatif)</small></span><input name="title" maxlength="80" placeholder="Ex. Atelier lecture"></label>'}
+    ${companionField()}
     <p class="hint">Tous les élèves sont cochés au départ. Décoche ceux qui sont absents avant de valider l’appel.</p>
     <div class="group-tools" hidden><label class="check-line"><input type="checkbox" id="group-all"> Tout sélectionner</label><strong id="group-count" aria-live="polite"></strong></div>
     <div class="group-roster" id="group-members"><p class="hint">Sélectionne une classe ou un groupe.</p></div>`,
@@ -48,6 +50,7 @@ export async function startCall(classes,dialogForm,options={}) {
       const result=await gestion("seances","POST",{
         kind,roster_id:id,plan_id:slot??null,request_id:requestId,
         title:form.elements.title?.value,duration:Number(form.elements.duration.value),student_ids:new FormData(form).getAll("student_ids"),
+        staff_ids:new FormData(form).getAll("staff_ids"),
       });
       location.assign(urlFor("/gestion/seances?fiche="+encodeURIComponent(result.session.id)));
       return "Fiche d’appel ouverte.";
@@ -81,6 +84,9 @@ export async function startCall(classes,dialogForm,options={}) {
         }
         roster.addEventListener("change",update);
         all.addEventListener("change",()=>{items().forEach(input=>{input.checked=all.checked;});update();});
+        // Accompagnateurs : les profs de la classe choisie sont proposés en premier.
+        const companions=bindCompanions(form,selectedKind==="classe"?selected:"");
+        form.elements.roster.addEventListener("change",()=>{ const [kind,id]=form.elements.roster.value.split(":"); companions?.(kind==="classe"?id:""); });
         form.elements.roster.addEventListener("change",load);
         load();
       },
@@ -95,7 +101,7 @@ export async function renderSessions(target,context) {
     const [data,classes]=await Promise.all([gestion("seances"),gestion("classes")]);
     target.innerHTML=section("Fiches d’appel","Retrouve les séances, leurs effectifs et les départs groupés.",button("Nouvelle fiche d’appel","plus",'id="new-call"',"primary"))+
       `<section class="panel table-panel">${data.rows.length?table(["Séance","Début","Appel","Au CDI","État"],data.rows.map(row=>`<tr>
-        <td><a href="${urlFor(address+"?fiche="+encodeURIComponent(row.id))}"><strong>${e(row.title)}</strong></a><small>${e(row.roster_name)}</small></td>
+        <td><a href="${urlFor(address+"?fiche="+encodeURIComponent(row.id))}"><strong>${e(row.title)}</strong></a><small>${e(row.roster_name)}${row.staff_names?" · avec "+e(row.staff_names):""}</small></td>
         <td>${dateTime(row.started_at)}</td><td>${plural(row.present,"présent")} · ${plural(row.absent,"absent")}${row.waiting?" · "+plural(row.waiting,"en attente","en attente"):""}</td>
         <td>${row.active}</td><td>${row.ended_at?pill("Terminée"):pill("En cours","green")}</td></tr>`)):empty("Aucune fiche d’appel enregistrée.")}</section>`;
     $("#new-call",target).addEventListener("click",()=>startCall(classes.rows,dialogForm).catch(error=>toast(error.message,"error")));
@@ -114,7 +120,9 @@ export async function renderSessions(target,context) {
       `<a class="btn secondary" href="${urlFor(address)}">${icon("previous")} Toutes les séances</a>`+
       (context.canExport?button("Export CSV","download",'id="call-csv"'):"")+
       (session.ended_at?"":button("Garder des élèves au CDI","users",'id="keep-at-cdi"')+button("Terminer la séance","logout",'id="finish-call"',"primary")))
-      +`<div class="metrics call-metrics">${counters.map(([n,title])=>`<div class="metric"><span class="icon-box">${icon("users")}</span><div><b>${n}</b><span>${title}</span></div></div>`).join("")}</div>
+      +`<section class="panel panel-body call-companions"><div><b>Accompagnement</b> ${session.staff?.length?session.staff.map(person=>`${pill(person.name+(person.role?" · "+person.role:""),"green")}`).join(" "):'<span class="subtle">Aucun prof ou personnel indiqué</span>'}</div>
+        ${context.canEdit===false?"":button("Modifier","edit",'id="edit-companions"',"secondary tiny")}</section>
+      <div class="metrics call-metrics">${counters.map(([n,title])=>`<div class="metric"><span class="icon-box">${icon("users")}</span><div><b>${n}</b><span>${title}</span></div></div>`).join("")}</div>
       <section class="panel table-panel"><div class="table-top"><h2>Appel de la séance</h2>${session.ended_at?pill("Terminée à "+time(session.ended_at)):pill("En cours","green")}</div>
       ${table(["Élève","Classe","Statut","Présence au CDI"],rows.map(row=>{
         const choices=Object.entries(statuses).filter(([key])=>["present","retard","absent","excuse"].includes(key)||row.status===key).map(([key,label])=>`<option value="${key}" ${row.status===key?"selected":""}>${label}</option>`).join("");
@@ -148,6 +156,12 @@ export async function renderSessions(target,context) {
         draw();
         toast("Séance terminée · "+plural(data.closed,"sortie enregistrée","sorties enregistrées")+".");
       } catch(error) { finish.disabled=false; toast(error.message,"error"); }
+    });
+    $("#edit-companions",target)?.addEventListener("click",()=>{
+      dialogForm("Accompagnateurs de la séance",companionField((session.staff??[]).map(person=>person.staff_id)),"Enregistrer",async form=>{
+        data=await gestion("seances/"+ident+"/accompagnateurs","PATCH",{staff_ids:new FormData(form).getAll("staff_ids")});
+        return "Accompagnateurs mis à jour.";
+      },{refresh:draw,ready:form=>bindCompanions(form,session.roster_kind==="classe"?session.roster_id:"")});
     });
     $("#keep-at-cdi",target)?.addEventListener("click",()=>{
       const linked=rows.filter(row=>row.active);

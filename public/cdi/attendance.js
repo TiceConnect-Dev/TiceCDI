@@ -2,6 +2,7 @@ import { api, day, e, icon, notice, today } from "./shared.js";
 import { button, names, saveFile, settingsTime, shift, timeNumber, weekStart } from "./schedule.js";
 import { statsPdf } from "./planning-pdf.js";
 import { bindTips, columnChart, donutChart, lineChart, rankChart } from "./charts.js";
+import { renderAnalysis } from "./analysis.js";
 
 const $=(q,root=document)=>root.querySelector(q);
 const $$=(q,root=document)=>[...root.querySelectorAll(q)];
@@ -300,6 +301,9 @@ export async function renderStatistics(target,{section,toast,canExport}) {
       </div>
       ${classTable(data)}
       <p class="hint">Totaux de passages : tous les jours de la période. Répartitions (heures, niveaux, classes, durées, types) : passages conservés et jours archivés en compteurs anonymes. Assiduité : passages encore conservés${data.retained_from?` (depuis le ${day(data.retained_from)})`:""}.${totalSources!==data.visits?" Les jours purgés avant la mise à jour v1.12 ne figurent que dans les totaux.":""}</p>`;
+      // Analyse détaillée (v1.20) : filtres croisés, durées et heures, profs et personnels.
+      result.insertAdjacentHTML("beforeend",'<div id="stat-analysis"></div>');
+      renderAnalysis($("#stat-analysis",result),{from:data.from,to:data.to,canExport,toast});
     } catch(error) {
       if(index!==version) return;
       result.innerHTML=notice(error.message,"error");
