@@ -254,7 +254,7 @@ export function weekPdf(data,days,kinds) {
 
 // Rapport de fréquentation (A4 paysage) : synthèse, moments d’affluence, publics et modalités, détail de toutes les classes.
 // `views` vient de statsViews() (attendance.js) : moyennes par jour, heures, grille, niveaux, élèves touchés.
-export function statsPdf(data, views) {
+export function statsPdf(data, views, analysis = null) {
   const {weekdays,grid,bars,hours,levels,reach,busiestDay,busiestHour}=views;
   const fmt=new Intl.NumberFormat("fr-FR");
   const pct=(part,total)=>total?(Math.round(part/total*1000)/10).toLocaleString("fr-FR")+" %":"—";
@@ -369,6 +369,41 @@ export function statsPdf(data, views) {
   who+=title(margin+colW+20,lowY,"Durée de présence","Passages")+ranks(margin+colW+20,lowY+24,colW,data.durations.map(row=>[row.label,row.count]),{labelW:80});
   who+=title(margin+2*(colW+20),lowY,"Assiduité des élèves","Élèves (passages conservés)")+ranks(margin+2*(colW+20),lowY+24,colW,data.frequency.map(row=>[row.label,row.count]),{labelW:96});
   pages.push(who+stamp());
+
+  // Analyse détaillée (v1.20.2) : reprend les filtres choisis à l’écran au moment de l’export.
+  if(analysis?.from===data.from && analysis.to===data.to) {
+    const filters=analysis.filters.length?"Filtres : "+analysis.filters.join(" · "):"Sans filtre : tous les publics, toutes les heures";
+    let a=header("Analyse détaillée",`${period} · ${filters}`.slice(0,150));
+    if(!analysis.visits) a+=label(margin,130,"Aucun passage ne correspond aux filtres choisis.",{size:11,color:muted});
+    else {
+      const minutes=v=>v>=60?`${Math.floor(v/60)} h ${String(v%60).padStart(2,"0")}`:`${v} min`;
+      const pc=v=>v.toLocaleString("fr-FR")+" %";
+      const w6=(width-2*margin-60)/6;
+      [["Passages",fmt.format(analysis.visits)],["Durée moyenne",minutes(analysis.average)],["Durée médiane",analysis.median??"—"],
+        ["Heures cumulées",fmt.format(analysis.hours)],["Restés plus d’une heure",pc(analysis.long)],["Sorties avant l’échéance",pc(analysis.early)]]
+        .forEach(([name,value],i)=>{const x=margin+i*(w6+12);a+=box(x,94,w6,40,"0.94 0.95 0.99")+label(x+10,112,value,{size:13,bold:true,color:blue})+label(x+10,126,name,{size:8,color:muted});});
+      const third=(width-2*margin-40)/3;
+      a+=title(margin,160,"Public","Élèves, professeurs et personnels")+shares(margin,180,third,analysis.publics);
+      a+=title(margin+third+20,160,"Temps passé au CDI","Passages selon la durée")+ranks(margin+third+20,184,third,analysis.durations,{labelW:90});
+      a+=title(margin+2*(third+20),160,"Durée moyenne par public","En minutes")+ranks(margin+2*(third+20),184,third,analysis.publicStay,{labelW:80,format:v=>v+" min"});
+      const half=width/2-margin-14;
+      a+=title(margin,300,"Arrivées par heure","Selon les filtres choisis")+columns(margin+22,322,half-22,190,analysis.perHour,{every:1});
+      a+=title(width/2+14,300,"Durée moyenne selon l’heure d’arrivée","En minutes")+columns(width/2+36,322,half-22,190,analysis.avgHour,{every:1,highlight:false});
+    }
+    pages.push(a+stamp());
+    if(analysis.visits) {
+      let b=header("Analyse détaillée · profs, disciplines et classes",`${period} · ${filters}`.slice(0,150));
+      const third=(width-2*margin-40)/3, block=(x,y,name,sub,rows,limit)=>title(x,y,name,sub)
+        +(rows.length?ranks(x,y+24,third,rows.slice(0,limit),{labelW:110}):label(x,y+34,"Aucune donnée",{size:9,color:muted}));
+      b+=block(margin,108,"Profs qui amènent des classes","Passages d’élèves venus avec le prof",analysis.profs,12);
+      b+=block(margin+third+20,108,"Disciplines","Élèves amenés et venues des profs",analysis.disciplines,12);
+      b+=block(margin+2*(third+20),108,"Niveaux","Passages d’élèves",analysis.levels,12);
+      b+=block(margin,346,"Classes","Les 10 premières",analysis.classes,10);
+      b+=block(margin+third+20,346,"Fonctions des personnels","Passages",analysis.functions,10);
+      b+=block(margin+2*(third+20),346,"Motifs de présence","Indiqués par le personnel",analysis.reasons,10);
+      pages.push(b+stamp());
+    }
+  }
 
   // Pages suivantes : toutes les classes, sans troncature.
   const cols=[["Classe",0],["Niveau",150],["Passages",235],["Part",305],["Élèves venus",365],["Effectif",450],["Taux de venue",515],["Passages / élève",600],["Avec classe ou groupe",690]];

@@ -50,7 +50,12 @@ const filterDefs=[
   ["duration","Durée de présence",row=>String(row.duration),value=>durations[Number(value)]],
 ];
 
+// Dernier état affiché (filtres compris), repris dans le rapport PDF.
+let latest=null;
+export function currentAnalysis() { return latest; }
+
 export async function renderAnalysis(target, {from, to, canExport, toast}) {
+  latest=null;
   target.innerHTML=`<h2 class="stat-section">Analyse détaillée</h2><div class="is-loading">${notice("Chargement de l’analyse…")}</div>`;
   let data;
   try { data=await api("/gestion/statistiques/analyse?"+new URLSearchParams({from,to})); }
@@ -86,10 +91,17 @@ export async function renderAnalysis(target, {from, to, canExport, toast}) {
     return data.rows.filter(row=>row.hour>=fromHour && row.hour<toHour
       && filterDefs.every(([key])=>!values[key] || getters[key](row)===values[key]));
   }
+  // Filtres actifs, en clair, pour le rapport PDF.
+  function describe() {
+    const values=Object.fromEntries(new FormData(form));
+    const parts=filterDefs.filter(([key])=>values[key]).map(([key,label,,name])=>`${label} : ${name(values[key])}`);
+    if(values.hour_from!=="0"||values.hour_to!=="24") parts.push(`Arrivée de ${values.hour_from} h à ${values.hour_to} h`);
+    return parts;
+  }
   function render() {
     const rows=filtered();
     const visits=rows.reduce((t,row)=>t+row.visits,0);
-    if(!visits) { out.innerHTML=notice("Aucun passage ne correspond à ces filtres."); return; }
+    if(!visits) { latest={from,to,filters:describe(),visits:0}; out.innerHTML=notice("Aucun passage ne correspond à ces filtres."); return; }
     const ms=rows.reduce((t,row)=>t+row.observed_ms,0), early=rows.reduce((t,row)=>t+row.early_exits,0);
     const long=rows.filter(row=>row.duration>=3).reduce((t,row)=>t+row.visits,0);
     const days=new Set(rows.map(row=>row.day)).size;
@@ -113,6 +125,13 @@ export async function renderAnalysis(target, {from, to, canExport, toast}) {
     const reasons=group(rows,row=>row.reason).sort(byVisits);
     const weekday=[1,2,3,4,5,6,0].map(d=>[weekdays[d].slice(0,3)+".",rows.filter(row=>weekdayOf(row.day)===d).reduce((t,row)=>t+row.visits,0),weekdays[d]]).filter(row=>row[1]||[1,2,3,4,5].includes(weekdays.indexOf(row[2])));
     const stay=(list,unit="passage(s)")=>list.map(row=>[row.key,minutes(row.ms,row.visits),`${n(row.visits)} ${unit}`]);
+    const pairs=list=>list.map(row=>[row.key,row.visits]);
+    latest={from,to,filters:describe(),visits,days,average:avg,median,hours:Math.round(ms/3600000),
+      long:Math.round(long/visits*1000)/10,early:Math.round(early/visits*1000)/10,
+      publics:pub.map(row=>[publics[row.key]??row.key,row.visits]),publicStay:pub.map(row=>[publics[row.key]??row.key,minutes(row.ms,row.visits)]),
+      durations:buckets.map(([,value,label])=>[label,value]),perHour:perHour.map(([h,value])=>[h+" h",value]),avgHour:avgHour.map(([h,value])=>[h+" h",value]),
+      weekdays:weekday.map(([short,value])=>[short,value]),profs:pairs(profs),disciplines:pairs(disciplines),levels:pairs(level),classes:pairs(classes),
+      functions:pairs(functions),reasons:pairs(reasons)};
     out.innerHTML=`<div class="metrics stat-metrics">
         ${metric("Passages",n(visits),"scan",`${n(days)} jour(s)`)}
         ${metric("Durée moyenne de présence",duration(avg),"clock")}

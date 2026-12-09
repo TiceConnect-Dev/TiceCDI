@@ -2,7 +2,7 @@ import { api, day, e, icon, notice, today } from "./shared.js";
 import { button, names, saveFile, settingsTime, shift, timeNumber, weekStart } from "./schedule.js";
 import { statsPdf } from "./planning-pdf.js";
 import { bindTips, columnChart, donutChart, lineChart, rankChart } from "./charts.js";
-import { renderAnalysis } from "./analysis.js";
+import { currentAnalysis, renderAnalysis } from "./analysis.js";
 
 const $=(q,root=document)=>root.querySelector(q);
 const $$=(q,root=document)=>[...root.querySelectorAll(q)];
@@ -326,7 +326,7 @@ export async function renderStatistics(target,{section,toast,canExport}) {
     try {
       if(!current?.visits) return;
       await api("/gestion/export","POST",{type:"statistiques"});
-      saveFile("TiceCDI-rapport-"+current.from+"-"+current.to+".pdf","application/pdf",statsPdf(current,statsViews(current)));
+      saveFile("TiceCDI-rapport-"+current.from+"-"+current.to+".pdf","application/pdf",statsPdf(current,statsViews(current),currentAnalysis()));
     } catch(error) {toast(error.message,"error");}
   });
   exportButton?.addEventListener("click",async()=>{

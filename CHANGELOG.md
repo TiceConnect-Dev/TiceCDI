@@ -1,5 +1,9 @@
 # Journal des versions
 
+## v1.20.2 · Analyse détaillée dans le rapport PDF
+
+- Le **rapport PDF** des statistiques contient deux pages d’**analyse détaillée**, avec les filtres choisis à l’écran au moment de l’export (public, prof, heures…) : chiffres clés (passages, durée moyenne et médiane, heures cumulées, part restée plus d’une heure, sorties avant l’échéance), public, temps passé au CDI, durée moyenne par public, arrivées et durée moyenne par heure, profs qui amènent des classes, disciplines, niveaux, classes, fonctions des personnels et motifs.
+
 ## v1.20.1 · Import des profs avec plusieurs disciplines
 
 - Import des profs : une ligne avec plusieurs disciplines (export Pronote…) n’est plus refusée. Les disciplines sont gardées tant qu’elles tiennent en 60 caractères, suivies de « … » si besoin.
