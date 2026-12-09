@@ -285,17 +285,17 @@ async function verifyLayout(hosts) {
         const errors=[];
         page.on("pageerror", error=>errors.push(error.message));
         const assets=async selector=>page.locator(selector).evaluate(el=>({loaded:el.complete&&el.naturalWidth>0,file:el.currentSrc}));
+        // Accueil : directement la connexion, sans accès à la borne.
         await page.goto(host.route("/"));
-        await page.locator(".home-subtitle").waitFor();
-        assert.equal(await page.locator(".home-subtitle").innerText(),"Présences, planning et fréquentation du CDI");
+        await page.locator("#login-form").waitFor();
+        assert.ok(page.url().includes("connexion"));
+        assert.equal(await page.locator('a[href*="borne"]').count(),0);
         await page.waitForFunction(()=>[...document.images].every(img=>img.complete&&img.naturalWidth>0));
         const top=await assets(".masthead img");
         assert.equal(top.loaded,true);
         assert.ok(top.file.endsWith(width===390?"ticecdi-icon.webp":"ticecdi-logo.webp"));
-        assert.ok((await assets(".tice-hero-logo img")).file.endsWith("ticecdi-logo.webp"));
         assert.equal(await page.title(),"TiceCDI");
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
-        assert.ok(await page.locator(".home-subtitle").isVisible());
         await page.keyboard.press("Tab");
         assert.ok(await page.evaluate(()=>document.activeElement.matches(":focus-visible")));
         await page.screenshot({path:`dist/layout/${host.kind}-${width}.png`});
