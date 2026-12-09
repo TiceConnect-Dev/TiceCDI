@@ -925,11 +925,24 @@ body.is-navigating::before{content:"";position:fixed;top:0;left:0;z-index:50;hei
   --borne-bg:linear-gradient(160deg,#c0182f 0%,#d35400 20%,#b08400 38%,#1b8a4c 56%,#1d5bbf 76%,#6a32c2 100%)}
 .borne[data-color=arc-en-ciel] .borne-top,.borne[data-color=arc-en-ciel] .borne-idle-box{text-shadow:0 1px 3px #0006}
 .borne.borne-dark[data-color]{--borne-fg:#fff;--borne-soft:#c4c9e0;--borne-chip:#ffffff1f;--borne-overlay:#03040fd9}
-/* Nom de la campagne en cours (en-tête et écran de repos) */
-.borne-campaign{margin:0;padding:8px 18px;border-radius:999px;background:var(--borne-chip);color:var(--borne-fg);font-weight:750;font-size:clamp(1rem,1.5vw,1.3rem);text-align:center;letter-spacing:-.01em;box-shadow:inset 0 0 0 1px currentColor}
-.borne-campaign[hidden]{display:none}
-.borne-idle .borne-campaign{font-size:clamp(1.2rem,2.2vw,1.7rem)}
-@media (max-width:760px){.borne-top .borne-campaign{display:none}}
+/* Bandeau de campagne (en-tête et écran de repos) : symbole coloré, nom et objet */
+.borne{--borne-ribbon:#2c3fd9}
+.borne[data-color=rose]{--borne-ribbon:#e0387f}.borne[data-color=rouge]{--borne-ribbon:#d01c35}.borne[data-color=vert]{--borne-ribbon:#169155}
+.borne[data-color=jaune]{--borne-ribbon:#e9a800}.borne[data-color=or]{--borne-ribbon:#c9951c}.borne[data-color=orange]{--borne-ribbon:#f07400}
+.borne[data-color=violet]{--borne-ribbon:#7139cc}.borne[data-color=turquoise]{--borne-ribbon:#0093a0}
+.borne-banner{display:flex;align-items:center;justify-content:center;gap:12px;padding:10px clamp(16px,4vw,56px);background:#fffffff2;color:#1c2033;font-size:clamp(1rem,1.5vw,1.25rem);box-shadow:0 2px 12px #0000002a;text-align:left}
+.borne-banner[hidden]{display:none}
+.borne-banner .borne-symbol{flex:none;width:clamp(28px,2.8vw,38px);height:clamp(28px,2.8vw,38px);color:var(--borne-ribbon);filter:drop-shadow(0 1px 1px #0002)}
+.borne-banner b{font-weight:800;letter-spacing:-.01em;white-space:nowrap}
+.borne-banner span{color:#4a5068;font-weight:600}
+.borne-banner b+span::before{content:"·";margin-right:12px;color:#9aa0b6}
+.borne-idle .borne-banner{position:absolute;top:0;left:0;right:0;font-size:clamp(1.15rem,2vw,1.6rem)}
+.borne.borne-dark .borne-banner{background:#0b0d1af0;color:#f2f3fa;box-shadow:0 2px 12px #0008}
+.borne.borne-dark .borne-banner span{color:#b8bdd6}
+@media (max-width:640px){.borne-banner span{display:none}}
+.borne-swatch{display:grid;place-items:center}
+.borne-swatch .borne-symbol{width:24px;height:24px;color:#fff;filter:drop-shadow(0 1px 1px #0005)}
+.borne-color-jaune .borne-symbol,.borne-color-or .borne-symbol{color:#2b2100}
 /* Choix de la couleur dans la gestion */
 .color-group{margin:14px 0 8px;font-size:.95rem;font-weight:750}
 .color-grid-small{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}

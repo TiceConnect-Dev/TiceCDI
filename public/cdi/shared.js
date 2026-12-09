@@ -253,34 +253,52 @@ export const loader = (text = "Chargement…") =>
 // Les identifiants sont aussi listés dans cdi/display.mjs et php/app/devices.php (vérifié par le smoke test).
 export const BORNE_PALETTES = [["bleu","Bleu"],["rose","Rose"],["rouge","Rouge"],["vert","Vert"],["jaune","Jaune"],["or","Or"],
   ["orange","Orange"],["violet","Violet"],["turquoise","Turquoise"],["arc-en-ciel","Arc-en-ciel"]];
-// [identifiant, nom affiché sur la borne, période, palette] — dans l’ordre de l’année scolaire.
+// [identifiant, nom, période, objet, palette, symbole] — dans l’ordre de l’année scolaire.
 export const BORNE_CAMPAIGNS = [
-  ["septembre-en-or","Septembre en or","Septembre · cancers pédiatriques","or"],
-  ["alzheimer","Journée mondiale Alzheimer","21 septembre","violet"],
-  ["sante-mentale","Journée de la santé mentale","10 octobre","vert"],
-  ["octobre-rose","Octobre rose","Octobre · cancer du sein","rose"],
-  ["harcelement","Non au harcèlement","Début novembre","vert"],
-  ["novembre-bleu","Novembre bleu","Novembre · santé des hommes","bleu"],
-  ["diabete","Journée mondiale du diabète","14 novembre","bleu"],
-  ["orange-day","Orange Day","25 novembre · violences faites aux femmes","orange"],
-  ["sida","Journée mondiale de lutte contre le sida","1er décembre","rouge"],
-  ["handicap","Journée des personnes handicapées","3 décembre","violet"],
-  ["pieces-jaunes","Pièces jaunes","Janvier · février","jaune"],
-  ["droits-femmes","Journée des droits des femmes","8 mars","violet"],
-  ["mars-bleu","Mars bleu","Mars · cancer colorectal","bleu"],
-  ["eau","Journée mondiale de l’eau","22 mars","turquoise"],
-  ["sidaction","Sidaction","Printemps","rouge"],
-  ["autisme","Journée de l’autisme","2 avril","bleu"],
-  ["parcours-coeur","Parcours du cœur","Printemps","rouge"],
-  ["terre","Jour de la Terre","22 avril","vert"],
-  ["homophobie","Contre l’homophobie et la transphobie","17 mai","arc-en-ciel"],
-  ["oceans","Journée des océans","8 juin","turquoise"],
-  ["don-du-sang","Journée du don de sang","14 juin","rouge"],
+  ["septembre-en-or","Septembre en or","Septembre","Contre les cancers des enfants","or","ruban"],
+  ["alzheimer","Journée mondiale Alzheimer","21 septembre","Ensemble face à la maladie d’Alzheimer","violet","ruban"],
+  ["sante-mentale","Journée de la santé mentale","10 octobre","Prendre soin de sa santé mentale","vert","ruban"],
+  ["octobre-rose","Octobre rose","Octobre","Sensibilisation au cancer du sein","rose","ruban"],
+  ["harcelement","Non au harcèlement","Début novembre","Victime ou témoin, parles-en : 3018","vert","bulle"],
+  ["novembre-bleu","Novembre bleu","Novembre","Pour la santé des hommes","bleu","ruban"],
+  ["diabete","Journée mondiale du diabète","14 novembre","Mieux connaître le diabète","bleu","cercle"],
+  ["orange-day","Orange Day","25 novembre","Contre les violences faites aux femmes","orange","ruban"],
+  ["sida","Journée mondiale de lutte contre le sida","1er décembre","Informer, prévenir, se faire dépister","rouge","ruban"],
+  ["handicap","Journée des personnes handicapées","3 décembre","Pour une école inclusive","violet","personnes"],
+  ["pieces-jaunes","Pièces jaunes","Janvier · février","Pour les enfants hospitalisés","jaune","piece"],
+  ["droits-femmes","Journée des droits des femmes","8 mars","Pour l’égalité filles-garçons","violet","femme"],
+  ["mars-bleu","Mars bleu","Mars","Dépistage du cancer colorectal","bleu","ruban"],
+  ["eau","Journée mondiale de l’eau","22 mars","Préservons l’eau","turquoise","goutte"],
+  ["sidaction","Sidaction","Printemps","Tous mobilisés contre le sida","rouge","ruban"],
+  ["autisme","Journée de l’autisme","2 avril","Mieux comprendre l’autisme","bleu","coeur"],
+  ["parcours-coeur","Parcours du cœur","Printemps","Bouger pour son cœur","rouge","coeur"],
+  ["terre","Jour de la Terre","22 avril","Agir pour la planète","vert","planete"],
+  ["homophobie","Contre l’homophobie et la transphobie","17 mai","Chacun a le droit d’être soi-même","arc-en-ciel","coeur"],
+  ["oceans","Journée des océans","8 juin","Protégeons les océans","turquoise","vague"],
+  ["don-du-sang","Journée du don de sang","14 juin","Donner son sang sauve des vies","rouge","goutte"],
 ];
+// Symboles des campagnes (dessins simples, couleur de la campagne).
+const SYMBOLS = {
+  ruban:'<path fill-rule="evenodd" d="M12 1.8c-2.7 0-4.7 2.1-4.7 4.8 0 2.2 1.3 4.5 2.8 6.7L5.8 21.4l2.8 1.1L12 16l3.4 6.5 2.8-1.1-4.3-8.1c1.5-2.2 2.8-4.5 2.8-6.7 0-2.7-2-4.8-4.7-4.8zm0 2.4c1.3 0 2.3 1.1 2.3 2.5s-.9 3.1-2.3 5.1c-1.4-2-2.3-3.7-2.3-5.1s1-2.5 2.3-2.5z"/>',
+  coeur:'<path d="M12 21.2 3.9 13.3A5.2 5.2 0 0 1 12 6.4a5.2 5.2 0 0 1 8.1 6.9z"/>',
+  goutte:'<path d="M12 2.2S5 10 5 14.8a7 7 0 0 0 14 0C19 10 12 2.2 12 2.2z"/>',
+  bulle:'<path d="M4 3.5h16a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H10l-5.5 4.5V16.5H4A1.5 1.5 0 0 1 2.5 15V5A1.5 1.5 0 0 1 4 3.5z"/>',
+  cercle:'<path fill-rule="evenodd" d="M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19zm0 4a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11z"/>',
+  piece:'<path fill-rule="evenodd" d="M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19zm0 2.5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z"/><path d="M13 7.5v9h-2V10l-1.6.8-.8-1.6 3-1.7z"/>',
+  personnes:'<circle cx="8" cy="6.5" r="3"/><circle cx="16.5" cy="7.5" r="2.5"/><path d="M2 20c0-4 2.7-7 6-7s6 3 6 7z"/><path d="M14.6 13.4c.6-.3 1.2-.4 1.9-.4 3 0 5.5 2.6 5.5 6.2V20h-6.3c0-2.5-.4-4.6-1.1-6.6z"/>',
+  femme:'<path fill-rule="evenodd" d="M12 1.8a6.3 6.3 0 0 1 1.2 12.5V16H16v2.4h-2.8v3.8h-2.4v-3.8H8V16h2.8v-1.7A6.3 6.3 0 0 1 12 1.8zm0 2.4a3.9 3.9 0 1 0 0 7.8 3.9 3.9 0 0 0 0-7.8z"/>',
+  planete:'<path fill-rule="evenodd" d="M12 2.5a9.5 9.5 0 1 1 0 19 9.5 9.5 0 0 1 0-19zM9.6 5.2a7 7 0 0 0-4.3 9.3l2.7-.8.9-2.3-1-1.6 1.3-2.2zm3.4-.6-.6 2 1.9 1.6 2.6-.4.6-1.6A7 7 0 0 0 13 4.6zm5.7 5.1-2.3.6-1.2 2.4 1.5 2.4-.6 2.6a7 7 0 0 0 2.6-8zM9.3 15.4l-2.6.8a7 7 0 0 0 5.6 2.8l-.4-2.6z"/>',
+  vague:'<path d="M2 9.5c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2v3c-2.5 0-2.5-2-5-2s-2.5 2-5 2-2.5-2-5-2-2.5 2-5 2z"/><path d="M2 16c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2v3c-2.5 0-2.5-2-5-2s-2.5 2-5 2-2.5-2-5-2-2.5 2-5 2z"/>',
+};
+// Symbole d’une campagne, rempli de la couleur de la campagne (dégradé pour l’arc-en-ciel).
+export function borneSymbol(name, palette) {
+  const rainbow = palette === "arc-en-ciel";
+  return `<svg class="borne-symbol" viewBox="0 0 24 24" aria-hidden="true" fill="${rainbow ? "url(#symbole-arc)" : "currentColor"}">${rainbow ? '<defs><linearGradient id="symbole-arc" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e3262e"/><stop offset=".25" stop-color="#f28c00"/><stop offset=".45" stop-color="#f5c400"/><stop offset=".65" stop-color="#1fa34a"/><stop offset=".82" stop-color="#2262d6"/><stop offset="1" stop-color="#7a35c8"/></linearGradient></defs>' : ""}${SYMBOLS[name] ?? SYMBOLS.ruban}</svg>`;
+}
 export const BORNE_COLORS = [...BORNE_PALETTES.map(([id]) => id), ...BORNE_CAMPAIGNS.map(([id]) => id)];
 // Palette et nom de campagne d’un réglage `color` (couleur inconnue : bleu).
 export function borneColor(id) {
   const campaign = BORNE_CAMPAIGNS.find(([key]) => key === id);
-  if (campaign) return { palette:campaign[3], campaign:campaign[1] };
-  return { palette:BORNE_PALETTES.some(([key]) => key === id) ? id : "bleu", campaign:"" };
+  if (campaign) return { palette:campaign[4], campaign:campaign[1], cause:campaign[3], symbol:campaign[5] };
+  return { palette:BORNE_PALETTES.some(([key]) => key === id) ? id : "bleu", campaign:"", cause:"", symbol:"" };
 }

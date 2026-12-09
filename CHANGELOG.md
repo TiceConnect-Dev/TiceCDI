@@ -1,5 +1,9 @@
 # Journal des versions
 
+## v1.19.1 · Bandeau de campagne
+
+- Le nom de la campagne s’affiche dans un **bandeau** en haut de la borne et de l’écran de repos, avec son **symbole** dans la couleur de la campagne (ruban rose d’Octobre rose, ruban rouge du sida, cœur du Parcours du cœur, goutte du don de sang, bulle de « Non au harcèlement », pièce des Pièces jaunes…) et une phrase sur son objet.
+
 ## v1.19.0 · Accueil sur la connexion et couleurs de borne
 
 - **Accueil** : l’adresse principale ouvre directement la connexion à l’espace personnel (ou la gestion si une session est ouverte). Le bouton « Borne du CDI » disparaît ; la borne reste accessible par `/borne` et par les liens de borne permanents. Un lien « Voir le planning du CDI » apparaît sous la connexion quand le planning public est activé.
