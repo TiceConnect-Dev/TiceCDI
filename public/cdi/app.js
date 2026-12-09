@@ -1059,7 +1059,7 @@ function dialogForm(title, fields, submitText, save, options = {}) {
     } catch (error) {
       if (dialog.open) {
         errorBox.hidden = false;
-        errorBox.innerHTML = notice(error.message, "error");
+        errorBox.innerHTML = notice(error.message, error.soft ? "" : "error");
         submit.disabled = false;
       } else toast(error.message, "error");
     }

@@ -63,6 +63,18 @@ export async function saveStaff(m, me, body, staffId, h) {
   return { ok:true, id:target };
 }
 
+// Import : plusieurs disciplines sur une ligne (Pronote…) sont gardées tant qu’elles tiennent en 60 caractères.
+export function shortRole(value) {
+  const role = typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+  if (role.length <= 60) return role;
+  let kept = "";
+  for (const part of role.split(/\s*[,;/|]\s*/).filter(Boolean)) {
+    const next = kept ? kept + ", " + part : part;
+    if (next.length > 58) break;
+    kept = next;
+  }
+  return kept ? kept + (kept.length < role.length ? "…" : "") : role.slice(0, 59) + "…";
+}
 // Import : profs ou personnels d’un fichier CSV ou STS-Web (analysé dans le navigateur).
 export async function importStaff(m, me, data, h) {
   const { fail, studentData, barcode, id, normalize, InputError } = h;
@@ -83,7 +95,7 @@ export async function importStaff(m, me, data, h) {
     try {
       if (!raw || typeof raw !== "object") fail(400, "Ligne invalide.");
       const s = studentData(raw);
-      const role = roleLabel(raw.role, kind, fail);
+      const role = shortRole(raw.role);
       const key = s.external_id ? "ref:" + s.external_id : "name:" + s.name_key;
       if (seen.has(key)) { skipped++; continue; }
       seen.add(key);

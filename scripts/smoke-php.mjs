@@ -288,11 +288,15 @@ async function staffTest(host) {
   assert.equal((await host.post("/gestion/personnels/import",{kind:"personnel",rows:[{first_name:"Sonia",last_name:"Cpe",role:"CPE principale",external_id:"STS-9"}]})).updated,1);
   const imported=await host.post("/gestion/personnels/import",{kind:"prof",rows:[{first_name:"Luc",last_name:"Svt",role:"SVT",classes:"6E EQUIPE, 9Z"}]});
   assert.equal(imported.unknown_classes,1);
+  // Plusieurs disciplines trop longues (export Pronote) : raccourcies au lieu de bloquer l’import.
+  const long=await host.post("/gestion/personnels/import",{kind:"prof",rows:[{first_name:"Lea",last_name:"Multi",role:"Physique-chimie, Sciences de la vie et de la Terre, Enseignement scientifique, SNT"}]});
+  assert.deepEqual([long.added,long.errors.length],[1,0]);
   const staff=(await host.get("/gestion/personnels?kind=personnel")).rows;
   assert.deepEqual(staff.map(row=>[row.last_name,row.role]),[["Cpe","CPE principale"]]);
   assert.ok(staff[0].code.startsWith("CDI"));
   const profs=(await host.get("/gestion/personnels?kind=prof")).rows;
-  assert.deepEqual(profs.map(row=>[row.last_name,row.classes.map(item=>item.name)]),[["Prof",["6e Equipe"]],["Svt",["6e Equipe"]]]);
+  assert.deepEqual(profs.map(row=>[row.last_name,row.classes.map(item=>item.name)]),[["Multi",[]],["Prof",["6e Equipe"]],["Svt",["6e Equipe"]]]);
+  assert.equal(profs[0].role,"Physique-chimie, Sciences de la vie et de la Terre…");
   assert.ok(!(await host.post("/gestion/eleves/recherche",{q:"prof"})).rows.some(row=>row.id===prof));
   assert.ok((await host.get("/gestion/eleves?badges=1&class=personnes-prof")).rows.some(row=>row.id===prof));
   const companions=(await host.get("/gestion/personnels/accompagnateurs?class="+group.id)).rows;

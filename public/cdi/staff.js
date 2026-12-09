@@ -116,7 +116,8 @@ function importDialog(context, refresh) {
           +(result.errors.length?` ${result.errors.length} ligne(s) à corriger : `+result.errors.slice(0,5).map(error=>`ligne ${error.line} (${error.message})`).join(", "):""),
           result.errors.length?"error":"")).join("");
         $("[type=submit]",form).textContent="Importer";
-        throw Object.assign(new Error("Vérifiez le résumé puis confirmez l’import."),{soft:true});
+        const blocked=results.some(([,result])=>result.errors.length);
+        throw Object.assign(new Error(blocked?"Corrigez les lignes signalées dans le fichier, puis choisissez-le à nouveau.":"Vérifiez le résumé puis cliquez sur « Importer »."),{soft:!blocked});
       }
       return results.map(([kind,result])=>`${kinds[kind].title} : ${result.added} ajouté(s), ${result.updated} mis à jour`).join(" · ");
     },{refresh,ready:form=>{
