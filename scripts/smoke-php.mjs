@@ -661,6 +661,8 @@ async function connectionSettingsTest(host,idp) {
   step=await start();
   done=await back(step.location.searchParams.get("service")+"&ticket=ST-2",step.cookie);
   assert.ok(done.location.includes("sso=echec"));
+  // Le code d’erreur du CAS est inscrit au journal (diagnostic d’un ticket refusé).
+  assert.ok((await host.get("/gestion/journal?area=securite")).rows.some(row=>row.target==="Ticket CAS refusé (INVALID_TICKET · non)"));
   // Connexion ENT par OpenID Connect avec PKCE, puis étape de double authentification.
   await host.patch("/gestion/connexion",{...base,sso_mode:"oidc",oidc_issuer:idp.base+"/oidc",oidc_client_id:"tice",oidc_client_secret:"secret-oidc"});
   assert.equal((await host.get("/gestion/connexion")).has_secret,true);

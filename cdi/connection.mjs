@@ -106,6 +106,14 @@ export async function connectionApi(ctx) {
   fail(404, "Action introuvable.");
 }
 
+// Ticket CAS refusé : code et message renvoyés par l’ENT (INVALID_SERVICE, INVALID_TICKET…) inscrits au journal pour le diagnostic.
+export function casRefusal(result) {
+  const failure = result.text.match(/<cas:authenticationFailure[^>]*code=["']([A-Z_]{1,60})["'][^>]*>([^<]{0,300})/);
+  const detail = failure ? `${failure[1]}${xmlText(failure[2]) ? " · " + xmlText(failure[2]).replace(/\s+/g, " ").slice(0, 140) : ""}`
+    : `réponse inattendue, HTTP ${result.status}`;
+  return "Ticket CAS refusé (" + detail + ")";
+}
+
 // Connexion ENT. `links` fournit les adresses propres à l’édition (redirection, pages).
 export async function ssoApi(ctx) {
   const { m, request, path, method, clock, fail, links, finish, audit, trace, cookieHeader } = ctx;
@@ -147,8 +155,8 @@ export async function ssoApi(ctx) {
       const ticket = url.searchParams.get("ticket") ?? "";
       if (!/^[\w.-]{1,256}$/.test(ticket)) return failure("Ticket CAS absent");
       const result = await outbound(`${settings.cas_url}/serviceValidate?service=${encodeURIComponent(links.callback(state))}&ticket=${encodeURIComponent(ticket)}`);
-      if (!/<cas:authenticationSuccess>/.test(result.text)) return failure("Ticket CAS refusé");
-      login = xmlText(result.text.match(/<cas:user>([^<]{1,200})<\/cas:user>/)?.[1] ?? "");
+      if (!/<cas:authenticationSuccess[\s>]/.test(result.text)) return failure(casRefusal(result));
+      login = xmlText(result.text.match(/<cas:user>\s*([^<]{1,200}?)\s*<\/cas:user>/)?.[1] ?? "");
     } else {
       const code = url.searchParams.get("code") ?? "";
       if (!code || code.length > 2000) return failure("Code OpenID Connect absent");

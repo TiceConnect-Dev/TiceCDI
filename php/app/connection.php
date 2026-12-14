@@ -29,6 +29,16 @@ function publicOrigin(): string
     return (isHttps() ? 'https://' : 'http://') . $host;
 }
 
+/** Ticket CAS refusé : code et message renvoyés par l’ENT (INVALID_SERVICE, INVALID_TICKET…) inscrits au journal. Même texte que cdi/connection.mjs. */
+function casRefusal(array $result): string
+{
+    if (preg_match('~<cas:authenticationFailure[^>]*code=["\']([A-Z_]{1,60})["\'][^>]*>([^<]{0,300})~', $result['body'], $match)) {
+        $message = mb_substr(trim(preg_replace('/\s+/u', ' ', html_entity_decode($match[2], ENT_QUOTES | ENT_XML1, 'UTF-8')) ?? ''), 0, 140, 'UTF-8');
+        return 'Ticket CAS refusé (' . $match[1] . ($message !== '' ? ' · ' . $message : '') . ')';
+    }
+    return 'Ticket CAS refusé (réponse inattendue, HTTP ' . $result['status'] . ')';
+}
+
 function ssoCallbackUrl(string $state = ''): string
 {
     return publicOrigin() . entryPath() . '?route=%2Fapi%2Fauth%2Fsso%2Fcallback' . ($state !== '' ? '&state=' . $state : '');
@@ -260,10 +270,10 @@ function ssoResource(Store $db, string $path, string $method, int $clock): void
                 ssoFailure($db, 'Ticket CAS absent');
             }
             $result = outbound($settings['cas_url'] . '/serviceValidate?service=' . rawurlencode(ssoCallbackUrl($state)) . '&ticket=' . rawurlencode($ticket));
-            if (!str_contains($result['body'], '<cas:authenticationSuccess>')) {
-                ssoFailure($db, 'Ticket CAS refusé');
+            if (!preg_match('~<cas:authenticationSuccess[\s>]~', $result['body'])) {
+                ssoFailure($db, casRefusal($result));
             }
-            $login = preg_match('~<cas:user>([^<]{1,200})</cas:user>~', $result['body'], $match) ? html_entity_decode(trim($match[1]), ENT_QUOTES | ENT_XML1, 'UTF-8') : '';
+            $login = preg_match('~<cas:user>\s*([^<]{1,200}?)\s*</cas:user>~', $result['body'], $match) ? html_entity_decode(trim($match[1]), ENT_QUOTES | ENT_XML1, 'UTF-8') : '';
         } else {
             $code = q('code');
             if ($code === '' || strlen($code) > 2000) {

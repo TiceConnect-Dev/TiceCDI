@@ -1,5 +1,10 @@
 # Journal des versions
 
+## v1.21.1 · Diagnostic de la connexion ENT
+
+- **Ticket CAS refusé** : le journal (rubrique Sécurité des comptes) indique désormais le code et le message renvoyés par l’ENT (`INVALID_SERVICE`, `INVALID_TICKET`…) ou le statut HTTP d’une réponse inattendue, pour savoir quoi corriger dans le connecteur.
+- Réponses CAS mieux reconnues : balise de succès avec attributs ou retours à la ligne, identifiant entouré d’espaces.
+
 ## v1.21.0 · Import unifié, groupes Pronote, corbeille et planches d’étiquettes
 
 - **Import unifié** (Élèves et classes → Importer) : un seul assistant pour les élèves, les profs et les personnels. Le type de fichier est reconnu (Pronote, SIECLE, STS-Web, services Pronote, tableur) et peut être corrigé ; chaque import se vérifie avant d’être appliqué.
