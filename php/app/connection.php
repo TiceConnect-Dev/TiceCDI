@@ -233,7 +233,9 @@ function ssoResource(Store $db, string $path, string $method, int $clock): void
         $db->run('DELETE FROM sso_states WHERE expires_at<=?', $clock);
         $db->run('INSERT INTO sso_states VALUES (?,?,?,?)', $state, $nonce, $verifier, $clock + 600_000);
         if ($settings['sso_mode'] === 'cas') {
-            $target = $settings['cas_url'] . '/login?service=' . rawurlencode(ssoCallbackUrl($state));
+            // Adresse de service fixe : certains ENT (Edifice, enthdf.fr…) exigent qu’elle soit identique à l’URL du connecteur.
+            // L’état reste lié au navigateur par le cookie cdi_sso.
+            $target = $settings['cas_url'] . '/login?service=' . rawurlencode(ssoCallbackUrl());
         } else {
             try {
                 $config = oidcDiscovery($settings['oidc_issuer']);
@@ -253,9 +255,14 @@ function ssoResource(Store $db, string $path, string $method, int $clock): void
     if ($path !== '/api/auth/sso/callback' || $method !== 'GET') {
         fail(404, 'Action introuvable.');
     }
-    $state = q('state');
     $bound = $_COOKIE['cdi_sso'] ?? '';
-    if (!preg_match('/^[a-f0-9]{32}$/D', $state) || !is_string($bound) || !hash_equals($state, $bound)) {
+    $bound = is_string($bound) ? $bound : '';
+    // Tuile du connecteur ouverte depuis l’ENT (adresse de retour sans ticket ni connexion en cours) : la connexion démarre.
+    if ($settings['sso_mode'] === 'cas' && !isset($_GET['ticket']) && $bound === '') {
+        redirectTo(pageUrl('/api/auth/sso/start'));
+    }
+    $state = $settings['sso_mode'] === 'cas' ? $bound : q('state');
+    if (!preg_match('/^[a-f0-9]{32}$/D', $state) || !hash_equals($state, $bound)) {
         ssoFailure($db, 'Retour ENT non reconnu');
     }
     $saved = $db->one('SELECT * FROM sso_states WHERE state=? AND expires_at>?', $state, $clock);
@@ -269,7 +276,7 @@ function ssoResource(Store $db, string $path, string $method, int $clock): void
             if (!preg_match('/^[\w.-]{1,256}$/D', $ticket)) {
                 ssoFailure($db, 'Ticket CAS absent');
             }
-            $result = outbound($settings['cas_url'] . '/serviceValidate?service=' . rawurlencode(ssoCallbackUrl($state)) . '&ticket=' . rawurlencode($ticket));
+            $result = outbound($settings['cas_url'] . '/serviceValidate?service=' . rawurlencode(ssoCallbackUrl()) . '&ticket=' . rawurlencode($ticket));
             if (!preg_match('~<cas:authenticationSuccess[\s>]~', $result['body'])) {
                 ssoFailure($db, casRefusal($result));
             }

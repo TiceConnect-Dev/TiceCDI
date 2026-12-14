@@ -572,7 +572,8 @@ async function identityProvider() {
   const server=createHttpServer((req,res)=>{
     const url=new URL(req.url,base);
     if(url.pathname==="/cas/serviceValidate") {
-      const ok=url.searchParams.get("ticket")==="ST-1" && url.searchParams.get("service").includes("state=");
+      // Comme l’ENT Hauts-de-France (Edifice) : l’adresse de service doit être exactement l’adresse de retour, sans état.
+      const ok=url.searchParams.get("ticket")==="ST-1" && /\/sso\/callback$|sso%2Fcallback$/.test(url.searchParams.get("service"));
       res.end(ok?`<cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas"><cas:authenticationSuccess><cas:user>SSO.User</cas:user></cas:authenticationSuccess></cas:serviceResponse>`
         :`<cas:serviceResponse xmlns:cas="http://www.yale.edu/tp/cas"><cas:authenticationFailure code="INVALID_TICKET">non</cas:authenticationFailure></cas:serviceResponse>`);
       return;
@@ -651,15 +652,19 @@ async function connectionSettingsTest(host,idp) {
   let step=await start();
   assert.ok(step.location.href.startsWith(idp.base+"/cas/login?service="));
   const service=step.location.searchParams.get("service");
-  let done=await back(service+"&ticket=ST-1",step.cookie);
+  const withTicket=(address,ticket)=>address+(address.includes("?")?"&":"?")+"ticket="+ticket;
+  assert.ok(!service.includes("state="));
+  // Tuile ouverte depuis l’ENT : sans ticket ni connexion en cours, le retour lance la connexion.
+  assert.match((await back(service,"")).location,/sso\/start|sso%2Fstart/);
+  let done=await back(withTicket(service,"ST-1"),step.cookie);
   assert.match(done.location,/(\/gestion|route=%2Fgestion)$/);
   const ssoSession=done.cookies.find(c=>c.startsWith("cdi_session="));
   assert.equal((await host.get("/auth/status",ssoSession)).user.username,"sso.user");
   step=await start();
-  done=await back(step.location.searchParams.get("service")+"&ticket=ST-1","");
+  done=await back(withTicket(step.location.searchParams.get("service"),"ST-1"),"");
   assert.ok(done.location.includes("sso=echec"));
   step=await start();
-  done=await back(step.location.searchParams.get("service")+"&ticket=ST-2",step.cookie);
+  done=await back(withTicket(step.location.searchParams.get("service"),"ST-2"),step.cookie);
   assert.ok(done.location.includes("sso=echec"));
   // Le code d’erreur du CAS est inscrit au journal (diagnostic d’un ticket refusé).
   assert.ok((await host.get("/gestion/journal?area=securite")).rows.some(row=>row.target==="Ticket CAS refusé (INVALID_TICKET · non)"));

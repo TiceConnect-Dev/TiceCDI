@@ -1,6 +1,9 @@
 # Journal des versions
 
-## v1.21.1 · Diagnostic de la connexion ENT
+## v1.21.1 · Connexion ENT Hauts-de-France (CAS)
+
+- **Adresse de service fixe** : TiceCDI envoie au CAS exactement l’adresse de retour (`…/api/auth/sso/callback`), sans paramètre d’état. Les ENT qui comparent cette adresse à l’URL du connecteur (Edifice, enthdf.fr) acceptent le ticket : déclarez l’adresse de retour comme **URL du connecteur**, type CAS « Défaut ». L’état reste lié au navigateur par cookie.
+- **Tuile du connecteur dans l’ENT** : ouvrir TiceCDI depuis « Mes applis » lance directement la connexion par l’ENT.
 
 - **Ticket CAS refusé** : le journal (rubrique Sécurité des comptes) indique désormais le code et le message renvoyés par l’ENT (`INVALID_SERVICE`, `INVALID_TICKET`…) ou le statut HTTP d’une réponse inattendue, pour savoir quoi corriger dans le connecteur.
 - Réponses CAS mieux reconnues : balise de succès avec attributs ou retours à la ligne, identifiant entouré d’espaces.

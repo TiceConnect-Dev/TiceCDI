@@ -128,7 +128,9 @@ export async function ssoApi(ctx) {
     ]);
     let target;
     if (settings.sso_mode === "cas") {
-      target = settings.cas_url + "/login?service=" + encodeURIComponent(links.callback(state));
+      // Adresse de service fixe, sans paramètre : certains ENT (Edifice, enthdf.fr…) exigent qu’elle soit identique à l’URL du connecteur.
+      // L’état reste lié au navigateur par le cookie cdi_sso.
+      target = settings.cas_url + "/login?service=" + encodeURIComponent(links.callback());
     } else {
       const config = await discovery(settings.oidc_issuer).catch(() => fail(502, "Le fournisseur d’identité ne répond pas."));
       const query = new URLSearchParams({ response_type:"code", client_id:settings.oidc_client_id, redirect_uri:links.callback(), scope:"openid profile email",
@@ -143,8 +145,11 @@ export async function ssoApi(ctx) {
     await m.batch([audit(m, { name:who }, "securite", "Échec de connexion ENT", reason, null, trace)]);
     return new Response(null, { status:303, headers:{ Location:links.page("/connexion", { sso:"echec" }), "Cache-Control":"no-store", "Set-Cookie":cookieHeader("cdi_sso", "", 0, "Lax") } });
   };
-  const state = url.searchParams.get("state") ?? "";
   const bound = request.headers.get("cookie")?.match(/(?:^|;\s*)cdi_sso=([a-f0-9]{32})(?:;|$)/)?.[1];
+  // Tuile du connecteur ouverte depuis l’ENT (adresse de retour sans ticket ni connexion en cours) : la connexion démarre.
+  if (settings.sso_mode === "cas" && !url.searchParams.has("ticket") && !bound)
+    return new Response(null, { status:303, headers:{ Location:links.page("/api/auth/sso/start"), "Cache-Control":"no-store" } });
+  const state = settings.sso_mode === "cas" ? bound ?? "" : url.searchParams.get("state") ?? "";
   if (!/^[a-f0-9]{32}$/.test(state) || bound !== state) return failure("Retour ENT non reconnu");
   const saved = await m.one("SELECT * FROM sso_states WHERE state=? AND expires_at>?", state, clock);
   await m.run("DELETE FROM sso_states WHERE state=?", state);
@@ -154,7 +159,7 @@ export async function ssoApi(ctx) {
     if (settings.sso_mode === "cas") {
       const ticket = url.searchParams.get("ticket") ?? "";
       if (!/^[\w.-]{1,256}$/.test(ticket)) return failure("Ticket CAS absent");
-      const result = await outbound(`${settings.cas_url}/serviceValidate?service=${encodeURIComponent(links.callback(state))}&ticket=${encodeURIComponent(ticket)}`);
+      const result = await outbound(`${settings.cas_url}/serviceValidate?service=${encodeURIComponent(links.callback())}&ticket=${encodeURIComponent(ticket)}`);
       if (!/<cas:authenticationSuccess[\s>]/.test(result.text)) return failure(casRefusal(result));
       login = xmlText(result.text.match(/<cas:user>\s*([^<]{1,200}?)\s*<\/cas:user>/)?.[1] ?? "");
     } else {
