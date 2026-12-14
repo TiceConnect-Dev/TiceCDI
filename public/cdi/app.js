@@ -172,7 +172,7 @@ function kiosk() {
         results.innerHTML=rows.length
           ? (result.fuzzy?`<p class="borne-hint">Aucun nom exact. Est-ce l’un de ces élèves ?</p>`:"")
             +rows.map(row=>`<div class="borne-result" role="${touch()?"listitem":"option"}">
-              <button type="button" class="borne-result-in" data-ref="${e(row.ref)}" data-name="${e(row.label)}" data-direction="entree"><span class="borne-avatar" aria-hidden="true">${e(row.label.charAt(0))}</span><span class="borne-who"><strong>${e(row.label)}</strong><small>${e(row.class_name)}</small></span><em>${icon("login")} Entrer</em></button>
+              <button type="button" class="borne-result-in" data-ref="${e(row.ref)}" data-name="${e(row.label)}" data-direction="auto"><span class="borne-avatar" aria-hidden="true">${e(row.label.charAt(0))}</span><span class="borne-who"><strong>${e(row.label)}</strong><small>${e(row.class_name)}</small></span><em>${icon("login")} Entrer / sortir</em></button>
               <button type="button" class="borne-result-out" data-ref="${e(row.ref)}" data-name="${e(row.label)}" data-direction="sortie" aria-label="Sortie de ${e(row.label)}">${icon("logout")}<span>Sortir</span></button></div>`).join("")
             +(result.more?`<p class="borne-hint">D’autres élèves correspondent : ajoute ton nom ou ta classe.</p>`:"")
             +(touch()?"":`<p class="borne-keys"><kbd>↑</kbd><kbd>↓</kbd> choisir · <kbd>Entrée</kbd> entrer ou sortir · <kbd>Échap</kbd> effacer</p>`)
@@ -399,8 +399,8 @@ function kiosk() {
     if(nameSearchEnabled && value && !isCode(value)) {
       // Sans tactile : Entrée valide l’élève surligné (entrée, ou sortie s’il est déjà présent).
       if(!touch() && rows.length) { const row=rows[picked]??rows[0]; checkIn("auto",{ref:row.ref,two_hours:two.checked},row.label); }
-      // Tactile : un seul résultat suffit à entrer.
-      else if(rows.length===1) checkIn("entree",{ref:rows[0].ref,two_hours:two.checked},rows[0].label);
+      // Tactile : un seul résultat suffit (entrée, ou sortie si l’élève est déjà présent).
+      else if(rows.length===1) checkIn("auto",{ref:rows[0].ref,two_hours:two.checked},rows[0].label);
       else show(rows.length?"Touche ton nom dans la liste.":touch()?"Tape ton nom puis touche-le dans la liste.":"Tape ton nom puis valide avec Entrée.","info");
       return;
     }
