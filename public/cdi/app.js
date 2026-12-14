@@ -712,7 +712,7 @@ async function render() {
   clearTimeout(filterDebounce);
   if (["presences", "eleves", "classes", "badges"].includes(view)) classes = (await gestion(view === "badges" ? "classes?personnels=1" : "classes")).rows;
   if (view === "direct") {
-    await renderLive($("#main"), { section, button, canArrive:can("arrivees"),
+    await renderLive($("#main"), { section, button, canArrive:can("arrivees"), canPlan:can("planning"), canSeePlanning:can("planning")||can("planning_voir"),
       openArrival:(done) => manualArrival({ dialogForm, toast, done }), setTimer:(timer) => { refreshTimer = timer; } });
   } else if (view === "presences") {
     $("#main").innerHTML = section("Présences au CDI", "Consultez les élèves présents et leur heure de départ prévue.", button("Actualiser", "refresh", 'data-action="refresh"') + (can("arrivees") ? button("Ajouter un élève","plus",'data-action="manual-arrival"') + button("Arrivée groupée","users",'data-action="class-arrival"',"primary") : ""))

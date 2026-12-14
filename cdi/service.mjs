@@ -10,7 +10,7 @@ import { occupancy, seatsSql } from "./capacity.mjs";
 import { changeCall, changeCompanions, changeGroup, finishSession, groupStaff, groups, members, roster, sessionDetail, sessionsList, startSession } from "./school.mjs";
 import { bulkApi, importLog } from "./bulk.mjs";
 import { archiveRows, rollover, years } from "./school-year.mjs";
-import { changeSlot, duplicateWeek, hourLength as HOUR, kioskClosure, normalizeHours, openingHours, parisClock, parisMidnight, presenceDeadline, saveOpeningHours, shiftDay, validDay, weekday, weekPlanning } from "./calendar.mjs";
+import { createSlots, duplicateWeek, removeSlots, updateSlots, hourLength as HOUR, kioskClosure, normalizeHours, openingHours, parisClock, parisMidnight, presenceDeadline, saveOpeningHours, shiftDay, validDay, weekday, weekPlanning } from "./calendar.mjs";
 import { classRoster, groupArrival } from "./operations.mjs";
 import { checkedCompanions, staffApi } from "./staff.mjs";
 import { RESET_TARGETS, checkReset, resetCounts, resetData } from "./reset.mjs";
@@ -719,14 +719,8 @@ async function dispatch(request, env, options) {
   const planItem = path.match(/^\/api\/gestion\/planning\/([a-f0-9-]+)$/)?.[1];
   if ((path === "/api/gestion/planning" && method === "POST") || (planItem && ["PATCH","DELETE"].includes(method))) {
     need("planning");
-    if (method === "DELETE") {
-      const before=await m.one("SELECT day,start_min,end_min,title,kind FROM planning WHERE id=?",planItem);
-      if (!before) fail(404,"Créneau introuvable.");
-      const [removed]=await m.batch([m.stmt("DELETE FROM planning WHERE id=?",planItem),audit(m,me,"planning","Suppression du créneau",before.title,before,null,true)]);
-      if (!changes(removed)) fail(404,"Créneau introuvable.");
-      return json({ ok:true });
-    }
-    return json(await changeSlot(m,planItem,await payload(request),fail,label,me));
+    if (method === "DELETE") return json(await removeSlots(m,planItem,url.searchParams.get("scope"),me,fail));
+    return json(planItem ? await updateSlots(m,planItem,await payload(request),fail,label,me) : await createSlots(m,await payload(request),fail,label,me));
   }
 
   const groupItem=path.match(/^\/api\/gestion\/groupes\/([a-f0-9-]+)$/)?.[1];
@@ -871,7 +865,8 @@ async function dispatch(request, env, options) {
     ]);
     const planning=internal ? slots : publicPlanning(slots.map(row=>({...row,day:now.day}))).map(({day,...row})=>row);
     return json({now:clock,minute:now.minute,...gauge,present:present.total,open:!state.reason,reason:state.reason,
-      arrivals,leaving,today:totals,classes:classesNow,planning,hours,events,internal});
+      arrivals,leaving,today:totals,classes:classesNow,planning,hours,events,internal,
+      use_hours:(await m.one("SELECT use_hours FROM kiosk_settings WHERE id=1"))?.use_hours===1});
   }
   // Recherche d’élève pour une arrivée manuelle : nom, prénom ou classe, avec présence et exclusion en cours.
   if (path==="/api/gestion/presences/recherche" && method==="POST") {

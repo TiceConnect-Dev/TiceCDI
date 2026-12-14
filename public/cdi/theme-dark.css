@@ -49,13 +49,16 @@ html[data-theme="dark"]{color-scheme:dark;--blue:#8f99ff;--ink:#e6e8f5;--muted:#
   html[data-theme="dark"] .cal-day.cal-today{background:#16172a}
   html[data-theme="dark"] .cal-column.cal-today{background-color:#141525}
   html[data-theme="dark"] .cal-ruler span{background:#14151a}
-  html[data-theme="dark"] .cal-open{background:#ffffffa6;border-left:2px solid #3a6c52}
+  html[data-theme="dark"] .cal-open{border-left:3px solid #488562}
   html[data-theme="dark"] .cal-cours{--slot-bg:#16182a;--slot-ink:#888add;--slot-line:#8a8ddb}
   html[data-theme="dark"] .cal-atelier{--slot-bg:#1b3324;--slot-ink:#86dfb8;--slot-line:#8fd6b8}
   html[data-theme="dark"] .cal-reservation{--slot-bg:#342c1c;--slot-ink:#e7bc7e;--slot-line:#e3bd82}
   html[data-theme="dark"] .cal-fermeture{--slot-bg:#2c1819;--slot-ink:#e0858b;--slot-line:#dc898f}
   html[data-theme="dark"] .cal-autre{--slot-bg:#181c2c;--slot-ink:#969ab6;--slot-line:#777f97}
   html[data-theme="dark"] .cal-now{border-top:2px solid #e67f90}
+  html[data-theme="dark"] .cal-closed{background:repeating-linear-gradient(135deg,#181d2d 0 5px,#1f2436 5px 10px)}
+  html[data-theme="dark"] .chip{background:var(--white,#14151a)}
+  html[data-theme="dark"] .slot-scope{border:1px solid #242642}
   html[data-theme="dark"] .display-head{background:var(--blue-fill)}
   html[data-theme="dark"] .display-head p{color:#16172a}
   html[data-theme="dark"] .display-tools .btn[aria-pressed=true]{background:#191a2f;border-color:#14151a}
@@ -121,6 +124,28 @@ html[data-theme="dark"]{color-scheme:dark;--blue:#8f99ff;--ink:#e6e8f5;--muted:#
   html[data-theme="dark"] .live-classes progress::-webkit-progress-bar{background:#171c2b}
   html[data-theme="dark"] .live-classes progress::-webkit-progress-value{background:#2873cd}
   html[data-theme="dark"] .live-classes progress::-moz-progress-bar{background:#2873cd}
+  html[data-theme="dark"] .live-day-status{background:#1b3325;color:#81e4b5}
+  html[data-theme="dark"] .live-day-status[data-state=booked]{background:#16182a;color:#888add}
+  html[data-theme="dark"] .live-day-status[data-state=closed]{background:#1a1f2d;color:#969ab6}
+  html[data-theme="dark"] .live-day-status[data-state=closed-slot]{background:#2e191a;color:#e97c84}
+  html[data-theme="dark"] .day-track{background:repeating-linear-gradient(135deg,#181d2d 0 6px,#23283a 6px 12px)}
+  html[data-theme="dark"] .day-open{background:#203c2b}
+  html[data-theme="dark"] .day-slot.is-blocking{background:repeating-linear-gradient(135deg,var(--slot-bg) 0 7px,#14151a 7px 10px)}
+  html[data-theme="dark"] .day-past{background:color-mix(in srgb,var(--white,#14151a) 45%,transparent)}
+  html[data-theme="dark"] .day-now{background:#cd2843}
+  html[data-theme="dark"] .day-now em{background:#cd2843}
+  html[data-theme="dark"] .day-ticks span::before{background:#393f57}
+  html[data-theme="dark"] .day-key-open{background:#203c2b;border:1px solid #346145}
+  html[data-theme="dark"] .day-key-closed{background:repeating-linear-gradient(135deg,#181d2c 0 3px,#24293c 3px 6px)}
+  html[data-theme="dark"] .day-agenda li{background:var(--white,#14151a)}
+  html[data-theme="dark"] .day-agenda li.is-now{border-color:#282a4a}
+  html[data-theme="dark"] .day-agenda progress{background:#1d1f35}
+  html[data-theme="dark"] .day-agenda progress::-webkit-progress-bar{background:#1d1f35}
+  html[data-theme="dark"] .day-agenda progress::-webkit-progress-value{background:var(--blue-fill)}
+  html[data-theme="dark"] .day-agenda progress::-moz-progress-bar{background:var(--blue-fill)}
+  html[data-theme="dark"] .day-tag{background:#1a1f2d;color:#969ab6}
+  html[data-theme="dark"] .day-tag.is-now{background:var(--blue-fill)}
+  html[data-theme="dark"] .day-tag.is-soon{background:#312a1a;color:#f4c971}
   html[data-theme="dark"] .live-events li{background:#312a1a;color:#f0c575}
   html[data-theme="dark"] .live-events li[data-kind=exclu]{background:#2e191a;color:#e97c84}
   html[data-theme="dark"] .live-events li[data-kind=complet]{background:#34261c;color:#f49f71}

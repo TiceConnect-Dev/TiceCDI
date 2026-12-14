@@ -119,14 +119,14 @@ function validateMonday(mixed $day): string
 
 function weekPlanning(Store $db, string $start, int $clock, bool $internal = false): array
 {
-    $private = $internal ? ',p.class_id,p.group_id,p.notes,(SELECT id FROM attendance WHERE plan_id=p.id) AS attendance_id' : '';
+    $private = $internal ? ',p.class_id,p.group_id,p.notes,p.series_id,(SELECT id FROM attendance WHERE plan_id=p.id) AS attendance_id' : '';
     $rows = $db->all("SELECT p.id,p.day,p.start_min,p.end_min,p.title,p.kind,p.students_allowed,coalesce(c.name,g.name) AS class_name $private
         FROM planning p LEFT JOIN classes c ON c.id=p.class_id LEFT JOIN school_groups g ON g.id=p.group_id
         WHERE p.day>=? AND p.day<? ORDER BY p.day,p.start_min", $start, shiftDay($start, 7));
     return openingHours($db) + ['rows' => $rows, 'start' => $start, 'end' => shiftDay($start, 6), 'now' => parisClock($clock)];
 }
 
-function changeSlot(Store $db, array $me, ?string $id, array $data): array
+function changeSlot(Store $db, array $me, ?string $id, array $data, ?string $series = null): array
 {
     $day = $data['day'] ?? null;
     $start = $data['start_min'] ?? null;
@@ -170,14 +170,103 @@ function changeSlot(Store $db, array $me, ?string $id, array $data): array
     $after = ['day' => $day, 'start_min' => $start, 'end_min' => $end, 'title' => $title, 'kind' => $kind,
         'class_id' => $class, 'group_id' => $group, 'notes' => $notes, 'students_allowed' => $students];
     if ($id === null) {
-        $db->run('INSERT INTO planning (id,day,start_min,end_min,title,kind,class_id,group_id,notes,students_allowed) VALUES (?,?,?,?,?,?,?,?,?,?)',
-            uid(), ...array_values($after));
+        $id = uid();
+        $db->run('INSERT INTO planning (id,day,start_min,end_min,title,kind,class_id,group_id,notes,students_allowed,series_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+            $id, ...[...array_values($after), $series]);
+        audit($db, $me, 'planning', 'Création du créneau', $title, $before, $after);
+        return ['ok' => true, 'id' => $id];
     } else {
         $db->run('UPDATE planning SET day=?,start_min=?,end_min=?,title=?,kind=?,class_id=?,group_id=?,notes=?,students_allowed=? WHERE id=?',
             ...[...array_values($after), $id]);
     }
-    audit($db, $me, 'planning', $id === null ? 'Création du créneau' : 'Modification du créneau', $title, $before, $after);
+    audit($db, $me, 'planning', 'Modification du créneau', $title, $before, $after);
     return ['ok' => true];
+}
+
+// Répétition : chaque semaine ou toutes les deux semaines jusqu’à une date (60 créneaux au plus, un an au plus).
+function readRepeat(array $data): ?array
+{
+    $repeat = $data['repeat'] ?? null;
+    if ($repeat === null) {
+        return null;
+    }
+    $day = $data['day'] ?? null;
+    $until = $repeat['until'] ?? null;
+    if (!is_array($repeat) || !in_array($repeat['every'] ?? null, [1, 2], true) || !validDay($until) || !validDay($day)
+        || $until <= $day || $until > shiftDay($day, 366)) {
+        fail(400, 'Choisissez une date de fin de répétition dans l’année qui suit le premier créneau.');
+    }
+    return $repeat;
+}
+
+// Création d’un créneau, répété si demandé : les semaines déjà occupées sont ignorées et signalées.
+function createSlots(Store $db, array $me, array $data): array
+{
+    $repeat = readRepeat($data);
+    if ($repeat === null) {
+        return changeSlot($db, $me, null, $data);
+    }
+    $series = uid();
+    $first = changeSlot($db, $me, null, $data, $series);
+    $added = 1;
+    $skipped = [];
+    for ($day = shiftDay($data['day'], 7 * $repeat['every']); $day <= $repeat['until'] && $added + count($skipped) < 60;
+        $day = shiftDay($day, 7 * $repeat['every'])) {
+        try {
+            changeSlot($db, $me, null, ['day' => $day] + $data, $series);
+            $added++;
+        } catch (RequestError $error) {
+            if ($error->status !== 409) {
+                throw $error;
+            }
+            $skipped[] = $day;
+        }
+    }
+    return ['ok' => true, 'id' => $first['id'], 'added' => $added, 'skipped' => $skipped];
+}
+
+// Modification : ce créneau seulement, ou ce créneau et les suivants de sa série (même décalage de date, mêmes horaires et détails).
+function updateSlots(Store $db, array $me, string $id, array $data): array
+{
+    $before = $db->one('SELECT day,series_id FROM planning WHERE id=?', $id);
+    if (!$before) {
+        fail(404, 'Créneau introuvable.');
+    }
+    $result = changeSlot($db, $me, $id, $data);
+    if (($data['scope'] ?? null) !== 'suivants' || $before['series_id'] === null) {
+        return $result;
+    }
+    $gap = (int) round((strtotime($data['day'] . 'T00:00:00Z') - strtotime($before['day'] . 'T00:00:00Z')) / 86400);
+    $updated = 1;
+    $skipped = [];
+    foreach ($db->all('SELECT id,day FROM planning WHERE series_id=? AND day>? AND id<>? ORDER BY day', $before['series_id'], $before['day'], $id) as $row) {
+        try {
+            changeSlot($db, $me, $row['id'], ['day' => shiftDay($row['day'], $gap)] + $data);
+            $updated++;
+        } catch (RequestError $error) {
+            if (!in_array($error->status, [400, 409], true)) {
+                throw $error;
+            }
+            $skipped[] = $row['day'];
+        }
+    }
+    return ['ok' => true, 'updated' => $updated, 'skipped' => $skipped];
+}
+
+// Suppression : ce créneau seulement, ou ce créneau et les suivants de sa série.
+function removeSlots(Store $db, array $me, string $id, string $scope): array
+{
+    $before = $db->one('SELECT day,start_min,end_min,title,kind,series_id FROM planning WHERE id=?', $id);
+    if (!$before) {
+        fail(404, 'Créneau introuvable.');
+    }
+    $series = $before['series_id'];
+    unset($before['series_id']);
+    $all = $scope === 'suivants' && $series !== null;
+    $removed = $all ? $db->run('DELETE FROM planning WHERE series_id=? AND day>=?', $series, $before['day'])
+        : $db->run('DELETE FROM planning WHERE id=?', $id);
+    audit($db, $me, 'planning', $all ? 'Suppression d’une série de créneaux' : 'Suppression du créneau', $before['title'], $before, null);
+    return ['ok' => true, 'removed' => $removed];
 }
 
 function duplicateWeek(Store $db, array $me, string $start): array

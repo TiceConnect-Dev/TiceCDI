@@ -146,6 +146,7 @@ function liveBoard(Store $db, array $me, int $clock): array
         'planning' => $slots,
         'hours' => $db->all('SELECT start_min,end_min FROM opening_hours WHERE weekday=? ORDER BY start_min', $now['weekday']),
         'events' => recentEvents($db, $clock), 'internal' => $internal,
+        'use_hours' => (($db->one('SELECT use_hours FROM kiosk_settings WHERE id=1')['use_hours'] ?? 0) === 1),
     ];
 }
 

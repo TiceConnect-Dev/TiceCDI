@@ -430,7 +430,7 @@ function managementResource(Store $db, string $path, string $method, int $clock)
     if ($path === '/api/gestion/planning' && in_array($method, ['GET', 'POST'], true)) {
         need($me, ...($method === 'GET' ? ['planning', 'planning_voir'] : ['planning']));
         return $method === 'GET' ? weekPlanning($db, validateMonday(q('week')), $clock, true)
-            : changeSlot($db, $me, null, requestData());
+            : createSlots($db, $me, requestData());
     }
     if ($path === '/api/gestion/planning/copier' && $method === 'POST') {
         need($me, 'planning');
@@ -439,16 +439,7 @@ function managementResource(Store $db, string $path, string $method, int $clock)
     if (in_array($method, ['PATCH', 'DELETE'], true) && preg_match('~^/api/gestion/planning/([a-f0-9-]+)$~D', $path, $matches)) {
         need($me, 'planning');
         $id = $matches[1];
-        if ($method === 'PATCH') {
-            return changeSlot($db, $me, $id, requestData());
-        }
-        $before = $db->one('SELECT day,start_min,end_min,title,kind FROM planning WHERE id=?', $id);
-        if (!$before) {
-            fail(404, 'Créneau introuvable.');
-        }
-        $db->run('DELETE FROM planning WHERE id=?', $id);
-        audit($db, $me, 'planning', 'Suppression du créneau', $before['title'], $before, null);
-        return ['ok' => true];
+        return $method === 'PATCH' ? updateSlots($db, $me, $id, requestData()) : removeSlots($db, $me, $id, q('scope'));
     }
     if ($path === '/api/gestion/groupes' && in_array($method, ['GET', 'POST'], true)) {
         if ($method === 'GET') {
