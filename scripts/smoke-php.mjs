@@ -273,6 +273,114 @@ async function exercise(host) {
 }
 
 // Profs et personnels (v1.20) : fiches, import, accompagnateurs, jauge, analyse détaillée et archivage anonyme.
+// v1.21 : groupes Pronote (élèves et profs), corbeille, actions groupées, journal et annulation des imports, borne sans tactile.
+async function bulkTest(host) {
+  const db=new DatabaseSync(join(host.data,"cdi.sqlite"));
+  const {get,post,patch}=host;
+  // Affichage : borne sans tactile par défaut, réglable.
+  assert.equal((await get("/gestion/borne/affichage")).touch,false);
+  assert.equal((await patch("/gestion/borne/affichage",{touch:true})).touch,true);
+  await patch("/gestion/borne/affichage",{touch:"oui"},host.admin,400);
+  await patch("/gestion/borne/affichage",{touch:false});
+  // Import d’élèves avec groupes (export Pronote) : aperçu, puis import et composition des groupes.
+  const rows=[
+    {last_name:"Lot",first_name:"Alice",class_name:"5e Lot",external_id:"PRN-1",groups:["5e Lot Allemand","Club échecs"]},
+    {last_name:"Lot",first_name:"Basile",class_name:"5e Lot",external_id:"PRN-2",groups:["5e Lot Allemand"]},
+    {last_name:"Lot",first_name:"Chloé",class_name:"4e Lot",external_id:"PRN-3",groups:["Club échecs"]},
+  ];
+  const preview=await post("/gestion/import",{rows,preview:true,source:"Pronote"});
+  assert.deepEqual([preview.added,preview.groups,preview.new_groups,preview.memberships],[3,2,2,4]);
+  const first=await post("/gestion/import",{rows,source:"Pronote"});
+  assert.equal(first.added,3);
+  const groupsList=(await get("/gestion/groupes")).rows;
+  const german=groupsList.find(row=>row.name==="5e Lot Allemand"), chess=groupsList.find(row=>row.name==="Club échecs");
+  assert.deepEqual([german.total,chess.total],[2,2]);
+  // Profs des groupes : fiche, services Pronote (groupe créé si besoin) et accompagnateurs proposés.
+  const prof=(await post("/gestion/personnels",{kind:"prof",first_name:"Yoann",last_name:"Grosse",role:"Allemand"})).id;
+  await patch("/gestion/groupes/"+german.id,{name:german.name,active:true,student_ids:(await get("/gestion/groupes/"+german.id)).rows.map(row=>row.id),staff_ids:["inconnu"]},host.admin,409);
+  await patch("/gestion/groupes/"+german.id,{name:german.name,active:true,student_ids:(await get("/gestion/groupes/"+german.id)).rows.map(row=>row.id),staff_ids:[prof]});
+  assert.deepEqual((await get("/gestion/groupes/"+german.id)).staff.map(row=>row.id),[prof]);
+  assert.match((await get("/gestion/groupes")).rows.find(row=>row.id===german.id).staff_names,/Yoann Grosse/);
+  assert.equal((await get("/gestion/personnels/accompagnateurs?group="+german.id)).rows.find(row=>row.id===prof).suggested,true);
+  const services={kind:"prof",source:"Services Pronote",rows:[
+    {last_name:"GROSSE",first_name:"YOANN",role:"Allemand LV2",classes:["5e Lot"],groups:["Club échecs","Atelier théâtre"]},
+    {last_name:"Inconnu",first_name:"Paul",role:"SVT",classes:[],groups:["Club échecs"]}]};
+  const strict=await post("/gestion/personnels/import",{...services,create:false,preview:true});
+  assert.deepEqual([strict.updated,strict.added,strict.not_found,strict.groups,strict.new_groups],[1,0,1,2,1]);
+  await post("/gestion/personnels/import",{...services,create:false});
+  assert.deepEqual((await get("/gestion/groupes/"+chess.id)).staff.map(row=>row.id),[prof]);
+  assert.equal((await get("/gestion/personnels?kind=prof")).rows.find(row=>row.id===prof).last_name,"Grosse");
+  const theatre=(await get("/gestion/groupes")).rows.find(row=>row.name==="Atelier théâtre");
+  assert.ok(theatre);
+  // Journal des imports : seul le dernier s’annule ; l’annulation retire les groupes créés et rétablit les liens.
+  let imports=(await get("/gestion/imports")).rows;
+  assert.deepEqual(imports.slice(0,2).map(row=>[row.kind,row.can_undo]),[["prof",true],["eleves",false]]);
+  await post("/gestion/imports/"+imports[1].id+"/annuler",{},host.admin,409);
+  await post("/gestion/imports/"+imports[0].id+"/annuler",{});
+  assert.ok(!(await get("/gestion/groupes")).rows.some(row=>row.id===theatre.id));
+  assert.deepEqual((await get("/gestion/groupes/"+chess.id)).staff,[]);
+  assert.deepEqual((await get("/gestion/groupes/"+german.id)).staff.map(row=>row.id),[prof]);
+  assert.equal((await get("/gestion/personnels?kind=prof")).rows.find(row=>row.id===prof).role,"Allemand");
+  await post("/gestion/imports/"+imports[0].id+"/annuler",{},host.admin,409);
+  // Nouvel import d’élèves : mise à jour, élèves absents retirés, puis annulation.
+  const second=await post("/gestion/import",{rows:[{...rows[0],first_name:"Alicia",groups:["Club échecs"]}],retire_missing:true});
+  assert.equal(second.updated,1);
+  assert.ok(second.retired>=2);
+  const alice=(await post("/gestion/eleves/recherche",{q:"alicia"})).rows[0];
+  assert.equal(alice.first_name,"Alicia");
+  assert.equal((await get("/gestion/groupes/"+chess.id)).rows.length,1);
+  imports=(await get("/gestion/imports")).rows;
+  assert.equal(imports[0].summary.retired,second.retired);
+  await post("/gestion/imports/"+imports[0].id+"/annuler",{});
+  assert.equal((await post("/gestion/eleves/recherche",{q:"alice lot"})).rows[0].first_name,"Alice");
+  assert.equal((await get("/gestion/groupes/"+chess.id)).rows.length,2);
+  const pupils=(await post("/gestion/eleves/recherche",{q:"lot"})).rows;
+  assert.equal(pupils.length,3);
+  // Actions groupées : mise à la corbeille, restauration, suppression définitive et expiration après 30 jours.
+  await post("/gestion/lot",{target:"eleves",action:"supprimer",ids:[]},host.admin,400);
+  await post("/gestion/lot",{target:"eleves",action:"supprimer",ids:[prof]},host.admin,404);
+  const removed=await post("/gestion/lot",{target:"eleves",action:"supprimer",ids:pupils.map(row=>row.id)});
+  assert.equal(removed.count,3);
+  assert.equal((await post("/gestion/eleves/recherche",{q:"lot"})).rows.length,0);
+  assert.equal((await post("/gestion/eleves/recherche",{q:"lot",archived:"1"})).rows.length,0);
+  let trash=(await get("/gestion/corbeille")).rows;
+  assert.equal(trash.filter(row=>row.kind==="eleve").length,3);
+  await post("/gestion/corbeille",{action:"restaurer",items:[{kind:"eleve",id:pupils[0].id}]});
+  assert.equal((await post("/gestion/eleves/recherche",{q:"lot"})).rows.length,1);
+  await post("/gestion/corbeille",{action:"supprimer",items:[{kind:"eleve",id:pupils[1].id}]});
+  assert.equal(db.prepare("SELECT count(*) AS n FROM students WHERE id=?").get(pupils[1].id).n,0);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM erased_students WHERE student_id=?").get(pupils[1].id).n,0);
+  db.prepare("UPDATE trash_items SET deleted_at=deleted_at-31*86400000 WHERE item_id=?").run(pupils[2].id);
+  if(host.kind==="php") execFileSync(php,[join(host.web,host.prefix.slice(1),"app","maintenance.php"),host.web],{env:host.env,encoding:"utf8"});
+  else await post("/gestion/confidentialite/purge",{});
+  assert.equal(db.prepare("SELECT count(*) AS n FROM students WHERE id=?").get(pupils[2].id).n,0);
+  assert.equal((await get("/gestion/corbeille")).rows.filter(row=>row.kind==="eleve").length,0);
+  // Profs et personnels, groupes et classes.
+  await post("/gestion/lot",{target:"personnels",action:"supprimer",ids:[prof]});
+  assert.ok((await get("/gestion/corbeille")).rows.some(row=>row.id===prof && row.kind==="prof"));
+  await post("/gestion/lot",{target:"personnels",action:"reactiver",ids:[prof]});
+  assert.ok(!(await get("/gestion/corbeille")).rows.some(row=>row.id===prof));
+  await post("/gestion/lot",{target:"groupes",action:"supprimer",ids:[german.id,chess.id]});
+  assert.ok(!(await get("/gestion/groupes")).rows.some(row=>row.id===german.id));
+  trash=(await get("/gestion/corbeille")).rows.filter(row=>row.kind==="groupe");
+  // Le groupe créé par l’import annulé est aussi dans la corbeille.
+  assert.deepEqual(trash.map(row=>row.detail).sort(),["5e Lot Allemand","Atelier théâtre","Club échecs"]);
+  await post("/gestion/corbeille",{action:"restaurer",items:[{kind:"groupe",id:german.id}]});
+  assert.equal((await get("/gestion/groupes")).rows.find(row=>row.id===german.id).active,1);
+  await post("/gestion/corbeille",{action:"supprimer",items:[{kind:"groupe",id:chess.id}]});
+  assert.equal(db.prepare("SELECT count(*) AS n FROM school_groups WHERE id=?").get(chess.id).n,0);
+  await post("/gestion/lot",{target:"groupes",action:"archiver",ids:[german.id]});
+  assert.equal((await get("/gestion/groupes")).rows.find(row=>row.id===german.id).active,0);
+  const lotClasses=(await get("/gestion/classes")).rows.filter(row=>/Lot$/.test(row.name));
+  const keep=(await get("/gestion/classes")).rows.find(row=>!/Lot$/.test(row.name));
+  await post("/gestion/lot",{target:"classes",action:"supprimer",ids:lotClasses.map(row=>row.id)},host.admin,409);
+  await post("/gestion/lot",{target:"classes",action:"supprimer",ids:["personnes-prof"]},host.admin,409);
+  assert.equal((await post("/gestion/lot",{target:"classes",action:"supprimer",ids:lotClasses.map(row=>row.id),move_to:keep.id})).count,2);
+  assert.ok(!(await get("/gestion/classes")).rows.some(row=>/Lot$/.test(row.name)));
+  assert.equal((await post("/gestion/lot",{target:"eleves",action:"classe",ids:[pupils[0].id],class_id:keep.id})).count,1);
+  db.close();
+}
+
 async function staffTest(host) {
   const db=new DatabaseSync(join(host.data,"cdi.sqlite"));
   assert.ok((await host.get("/gestion/classes")).rows.every(row=>!row.id.startsWith("personnes-")));
@@ -389,7 +497,8 @@ async function verifyLayout(hosts) {
         await page.waitForFunction(()=>document.querySelector(".masthead img")?.complete);
         assert.equal((await assets(".masthead img")).loaded,true);
         await context.addCookies([{name:"cdi_session",value:host.admin.split("=")[1],url:host.base}]);
-        for(const path of ["/gestion/planning","/gestion/statistiques","/gestion/confidentialite"]) {
+        for(const path of ["/gestion/planning","/gestion/statistiques","/gestion/confidentialite","/gestion/eleves","/gestion/personnels","/gestion/classes",
+          "/gestion/groupes","/gestion/import","/gestion/badges","/gestion/corbeille","/gestion/reglages"]) {
           await page.goto(host.route(path));
           await page.locator(".masthead img").waitFor();
           await page.waitForFunction(()=>document.querySelector(".masthead img")?.complete);
@@ -397,6 +506,11 @@ async function verifyLayout(hosts) {
           assert.ok(!page.url().includes("connexion"));
           await page.locator("#main h1").waitFor();
           if(path.endsWith("planning")) await page.locator(".accessible-planning").waitFor();
+          // v1.21 : import unifié, planche d’étiquettes (aperçu SVG) et corbeille.
+          if(path.endsWith("import")) await page.locator("#import-journal table, #import-journal .empty").first().waitFor();
+          if(path.endsWith("badges")) await page.locator(".label-page").waitFor();
+          if(path.endsWith("corbeille")) await page.locator("#trash-list .empty, #trash-list table").first().waitFor();
+          if(path.endsWith("reglages")) assert.equal(await page.locator("#display-settings [name=touch]").count(),1);
         }
         assert.deepEqual(errors,[]);
         await context.close();
@@ -902,6 +1016,7 @@ try {
   await kioskLinkTest(node); await kioskLinkTest(phpHost);
   await viewRightsTest(node); await viewRightsTest(phpHost);
   await staffTest(node); await staffTest(phpHost);
+  await bulkTest(node); await bulkTest(phpHost);
   const idp=await identityProvider();
   try { await connectionSettingsTest(node,idp); await connectionSettingsTest(phpHost,idp); } finally { idp.close(); }
   assert.ok((await node.post("/gestion/sauvegarde",{backup:p.old,phrase:secret},n.restore)).token);
@@ -913,7 +1028,7 @@ try {
   await recoveryHost.get("/gestion/dossier/"+n.id, recoveryHost.admin,404);
   assert.equal((await recoveryHost.get(n.stats)).visits,6);
   await verifyLayout([node,phpHost]);
-  console.log("OK · Node et PHP HTTP, migration, activation, rôles, échéances, purge et totaux, restauration, notices, licence, logos, en-têtes de sécurité, double authentification, sessions, connexion ENT, règles de connexion, postes de borne, activation par code, lien de borne, recherche par nom, profs et personnels, analyse détaillée, suppression de classe, droits de consultation et d’export.");
+  console.log("OK · Node et PHP HTTP, migration, activation, rôles, échéances, purge et totaux, restauration, notices, licence, logos, en-têtes de sécurité, double authentification, sessions, connexion ENT, règles de connexion, postes de borne, activation par code, lien de borne, recherche par nom, profs et personnels, analyse détaillée, suppression de classe, droits de consultation et d’export, groupes Pronote, corbeille, actions groupées, journal et annulation des imports.");
 } catch(error){
   console.error(output);
   throw error;

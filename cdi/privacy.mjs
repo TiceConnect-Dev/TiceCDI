@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import { audit } from "./audit.mjs";
+import { trashExpiry } from "./bulk.mjs";
 import { parisClock, parisMidnight, shiftDay, validDay } from "./calendar.mjs";
 const dayMs = 86_400_000;
 export const profileFields = ["institution","contact","dpd","purpose","basis","source","recipients","hosting","rights"];
@@ -55,7 +56,8 @@ export function taskStatement(m, settings, clock, op="purge", student=null) {
 }
 export async function maintain(m, clock=Date.now()) {
   const settings=await privacySettings(m);
-  await m.batch([taskStatement(m,settings,clock), m.stmt(`DELETE FROM encrypted_backups WHERE
+  // Corbeille : les éléments supprimés depuis plus de 30 jours disparaissent avant la purge habituelle.
+  await m.batch([...trashExpiry(m,clock), taskStatement(m,settings,clock), m.stmt(`DELETE FROM encrypted_backups WHERE
     (SELECT purge_enabled FROM privacy_settings WHERE id=1)=1 AND id NOT IN
       (SELECT id FROM encrypted_backups ORDER BY created_at DESC,id DESC LIMIT (SELECT backup_limit FROM privacy_settings WHERE id=1))`)]);
   return m.one("SELECT last_success FROM privacy_state WHERE id=1");

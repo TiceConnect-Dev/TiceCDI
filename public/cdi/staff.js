@@ -1,7 +1,8 @@
 // Profs et personnels (v1.20) : annuaire, fiche (discipline ou fonction, classes du prof), import CSV ou STS-Web,
 // et choix des accompagnateurs d'une classe sur la fiche d'appel.
-import { api, e, fullName, icon, notice } from "./shared.js";
+import { api, e, fullName, icon, notice, urlFor } from "./shared.js";
 import { button } from "./schedule.js";
+import { bindSelection, bulkBar, runBulk, selectCell, selectHead } from "./bulk.js";
 
 const $=(q,root=document)=>root.querySelector(q);
 const $$=(q,root=document)=>[...root.querySelectorAll(q)];
@@ -97,52 +98,8 @@ function staffDialog(context, kind, row, classes, refresh) {
       }});
 }
 
-function importDialog(context, refresh) {
-  const { dialogForm, toast }=context;
-  let parsed=null, previewed=false;
-  dialogForm("Importer des profs et personnels",`<p class="hint">Fichier <b>STS-Web</b> (export XML de l’emploi du temps : profs avec discipline et classes, personnels avec fonction) ou <b>CSV</b> avec les colonnes Nom, Prénom et, au choix, Discipline ou Fonction, Classes (séparées par des virgules) et Identifiant.</p>
-    <label class="field"><span>Pour un fichier CSV, ce sont des</span><select name="kind"><option value="prof">Professeurs</option><option value="personnel">Personnels</option></select></label>
-    <label class="file-box"><span class="icon-box">${icon("upload")}</span><strong>Choisir un fichier CSV ou XML</strong><input type="file" name="file" accept=".csv,.txt,.tsv,.xml,text/csv,application/xml,text/xml" required></label>
-    <div id="staff-preview" aria-live="polite"></div>`,"Vérifier le fichier",async form=>{
-      if(!parsed) throw new Error("Choisissez un fichier.");
-      const batches=Object.entries(parsed).filter(([,rows])=>rows.length);
-      if(!batches.length) throw new Error("Aucune fiche à importer dans ce fichier.");
-      const results=[];
-      for(const [kind,rows] of batches) results.push([kind,await gestion("personnels/import","POST",{kind,rows,preview:!previewed})]);
-      if(!previewed) {
-        previewed=true;
-        $("#staff-preview",form).innerHTML=results.map(([kind,result])=>notice(`${kinds[kind].title} : ${result.added} à ajouter, ${result.updated} à mettre à jour`
-          +(result.skipped?`, ${result.skipped} doublon(s) ignoré(s)`:"")+(result.unknown_classes?`, ${result.unknown_classes} classe(s) inconnue(s) ignorée(s)`:"")+"."
-          +(result.errors.length?` ${result.errors.length} ligne(s) à corriger : `+result.errors.slice(0,5).map(error=>`ligne ${error.line} (${error.message})`).join(", "):""),
-          result.errors.length?"error":"")).join("");
-        $("[type=submit]",form).textContent="Importer";
-        const blocked=results.some(([,result])=>result.errors.length);
-        throw Object.assign(new Error(blocked?"Corrigez les lignes signalées dans le fichier, puis choisissez-le à nouveau.":"Vérifiez le résumé puis cliquez sur « Importer »."),{soft:!blocked});
-      }
-      return results.map(([kind,result])=>`${kinds[kind].title} : ${result.added} ajouté(s), ${result.updated} mis à jour`).join(" · ");
-    },{refresh,ready:form=>{
-      form.elements.file.addEventListener("change",async()=>{
-        previewed=false; parsed=null;
-        $("[type=submit]",form).textContent="Vérifier le fichier";
-        $("#staff-preview",form).innerHTML="";
-        const file=form.elements.file.files[0];
-        if(!file) return;
-        try {
-          if(file.size>25_000_000) throw new Error("Le fichier dépasse 25 Mo.");
-          const bytes=await file.arrayBuffer();
-          let text; try { text=new TextDecoder("utf-8",{fatal:true}).decode(bytes); } catch { text=new TextDecoder("windows-1252").decode(bytes); }
-          parsed=/\.xml$/i.test(file.name)||/^\s*<\?xml/.test(text) ? stsRows(text) : {[form.elements.kind.value]:staffCsvRows(text)};
-          const counts=Object.entries(parsed).filter(([,rows])=>rows.length).map(([kind,rows])=>`${rows.length} ${kinds[kind].title.toLowerCase()}`).join(" et ");
-          $("#staff-preview",form).innerHTML=notice(counts?`Fichier lu : ${counts}.`:"Aucune fiche trouvée dans ce fichier.",counts?"":"error");
-        } catch(error) { $("#staff-preview",form).innerHTML=notice(error.message,"error"); }
-      });
-      form.elements.kind.addEventListener("change",()=>form.elements.file.dispatchEvent(new Event("change")));
-    }});
-  void toast;
-}
-
 export async function renderStaff(target, context) {
-  const { section, can, confirmDialog, toast, readOnlyPill }=context;
+  const { section, can, confirmDialog, toast, readOnlyPill, dialogForm }=context;
   const params=new URLSearchParams(location.search);
   let kind=params.get("type")==="personnel"?"personnel":"prof", archived=false, query="";
   const classes=(await gestion("classes")).rows;
@@ -152,9 +109,19 @@ export async function renderStaff(target, context) {
     +`<section class="panel table-panel"><div class="table-top">
       <div class="segmented" role="tablist" aria-label="Type de fiche">${Object.entries(kinds).map(([key,info])=>`<button type="button" role="tab" data-kind="${key}" aria-selected="${key===kind}">${info.title}</button>`).join("")}</div>
       <form class="filter-form" role="search" id="staff-filters"><label class="with-icon">${icon("search")}<input class="input" type="search" name="q" placeholder="Rechercher un nom, une discipline, une classe" aria-label="Rechercher"></label>
-      ${editable?'<label class="check-line"><input type="checkbox" name="archived"> Fiches retirées</label>':""}</form></div><div id="staff-list"></div></section>
+      ${editable?'<label class="check-line"><input type="checkbox" name="archived"> Fiches retirées</label>':""}</form></div><div id="staff-bulk"></div><div id="staff-list"></div></section>
       <p class="hint">Les profs et personnels pointent à la borne avec leur carte CDI ou leur nom, sans prendre de place sur la jauge. Leurs cartes s’impriment dans <b>Codes-barres</b>.</p>`;
   let rows=[];
+  // Sélection multiple : retirer, réactiver ou mettre à la corbeille plusieurs fiches.
+  const selection=editable?bindSelection($(".table-panel",target),(action,ids)=>{
+    const n=ids.length, many=n>1, body={target:"personnels",action,ids};
+    if(action==="retirer") runBulk({dialogForm},{title:"Retirer de la borne",action:"Retirer",body,refresh:load,
+      text:`${n} fiche${many?"s":""} ne pourr${many?"ont":"a"} plus pointer à la borne. ${many?"Elles restent":"Elle reste"} dans « Fiches retirées ».`});
+    if(action==="reactiver") runBulk({dialogForm},{title:"Réactiver les fiches",action:"Réactiver",danger:false,body,refresh:load,
+      text:`${n} fiche${many?"s":""} pourr${many?"ont":"a"} à nouveau utiliser ${many?"leur":"sa"} carte CDI.`});
+    if(action==="supprimer") runBulk({dialogForm},{title:"Supprimer les fiches",action:"Mettre à la corbeille",body,refresh:load,
+      text:`${n} fiche${many?"s":""} ${many?"vont":"va"} dans la corbeille, restaurable${many?"s":""} pendant 30 jours.`});
+  },["fiche","fiches"]):null;
   async function load() {
     $("#staff-list",target).innerHTML='<p class="hint">Chargement…</p>';
     try { rows=(await gestion("personnels?"+new URLSearchParams({kind,archived:archived?"1":""}))).rows; draw(); }
@@ -165,11 +132,14 @@ export async function renderStaff(target, context) {
     const plain=value=>String(value??"").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
     const shown=rows.filter(row=>words.every(word=>plain(`${row.last_name} ${row.first_name} ${row.role} ${row.classes.map(c=>c.name).join(" ")}`).includes(word)));
     const info=kinds[kind];
-    $("#staff-list",target).innerHTML=shown.length?table([info.title.slice(0,-1),info.role,...(kind==="prof"?["Classes"]:[]),...(editable?["Actions"]:[])],shown.map(row=>`<tr>
-      <td><strong>${fullName(row)}</strong></td><td>${row.role?e(row.role):'<span class="subtle">—</span>'}</td>
+    if(editable) $("#staff-bulk",target).innerHTML=bulkBar(archived?[["reactiver","Réactiver","check"],["supprimer","Supprimer","trash","danger"]]
+      :[["retirer","Retirer de la borne","ban"],["supprimer","Supprimer","trash","danger"]]);
+    $("#staff-list",target).innerHTML=shown.length?table([...(editable?[selectHead()]:[]),info.title.slice(0,-1),info.role,...(kind==="prof"?["Classes"]:[]),...(editable?["Actions"]:[])],shown.map(row=>`<tr>
+      ${editable?selectCell(row.id,row.first_name+" "+row.last_name):""}<td><strong>${fullName(row)}</strong></td><td>${row.role?e(row.role):'<span class="subtle">—</span>'}</td>
       ${kind==="prof"?`<td><div class="pill-row">${row.classes.map(c=>pill(c.name)).join("")||'<span class="subtle">—</span>'}</div></td>`:""}
       ${editable?`<td><div class="button-row">${button("Modifier","edit",`data-edit="${e(row.id)}"`,"secondary tiny")}${archived?button("Réactiver","check",`data-restore="${e(row.id)}"`,"secondary tiny"):button("Retirer","trash",`data-remove="${e(row.id)}"`,"danger tiny")}</div></td>`:""}</tr>`))
-      :`<div class="empty"><span class="icon-box">${icon("users")}</span><strong>Aucune fiche</strong><p>${rows.length?"Aucun résultat pour cette recherche.":`Ajoutez des ${info.title.toLowerCase()} ou importez un fichier STS-Web.`}</p></div>`;
+      :`<div class="empty"><span class="icon-box">${icon("users")}</span><strong>Aucune fiche</strong><p>${rows.length?"Aucun résultat pour cette recherche.":`Ajoutez des ${info.title.toLowerCase()} ou importez un fichier STS-Web ou Pronote.`}</p></div>`;
+    selection?.sync();
   }
   $$("[data-kind]",target).forEach(tab=>tab.addEventListener("click",()=>{
     kind=tab.dataset.kind;
@@ -182,7 +152,8 @@ export async function renderStaff(target, context) {
   filters.elements.q.addEventListener("input",()=>{query=filters.elements.q.value;draw();});
   filters.elements.archived?.addEventListener("change",()=>{archived=filters.elements.archived.checked;load();});
   $("#staff-new",target)?.addEventListener("click",()=>staffDialog(context,kind,null,classes,load));
-  $("#staff-import",target)?.addEventListener("click",()=>importDialog(context,load));
+  // Import unifié : la page « Importer » reçoit le type de fiche choisi.
+  $("#staff-import",target)?.addEventListener("click",()=>location.assign(urlFor("/gestion/import?type="+kind)));
   $("#staff-list",target).addEventListener("click",event=>{
     const edit=event.target.closest("[data-edit]")?.dataset.edit, remove=event.target.closest("[data-remove]")?.dataset.remove, restore=event.target.closest("[data-restore]")?.dataset.restore;
     const row=rows.find(item=>item.id===(edit??remove??restore));
@@ -204,7 +175,7 @@ export function companionField(selected=[]) {
     <input class="input" type="search" id="companion-search" placeholder="Rechercher un prof ou un personnel" aria-label="Rechercher un accompagnateur" autocomplete="off">
     <div class="companion-list" id="companion-list" data-selected="${e(selected.join(","))}"><p class="hint">Chargement…</p></div></fieldset>`;
 }
-export function bindCompanions(form, classId) {
+export function bindCompanions(form, roster) {
   const list=$("#companion-list",form), search=$("#companion-search",form);
   if(!list) return;
   let rows=[], version=0;
@@ -214,20 +185,25 @@ export function bindCompanions(form, classId) {
     const q=search.value.trim().normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
     const plain=row=>`${row.first_name} ${row.last_name} ${row.role}`.normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
     const shown=rows.filter(row=>keep.has(row.id)||(q?plain(row).includes(q):row.suggested)).slice(0,30);
+    const suggestion=current.kind==="groupe"?"Prof du groupe":"Prof de la classe";
     list.innerHTML=shown.length?shown.map(row=>`<label class="check-line"><input type="checkbox" name="staff_ids" value="${e(row.id)}" ${keep.has(row.id)?"checked":""}>
-      <span>${fullName(row)}${row.role?` <small class="subtle">· ${e(row.role)}</small>`:""}</span>${row.suggested?pill("Prof de la classe","green"):pill(row.kind==="prof"?"Prof":"Personnel")}</label>`).join("")
-      :`<p class="hint">${rows.length?(q?"Aucun adulte trouvé.":"Aucun prof rattaché à cette classe : recherchez un nom."):"Aucune fiche prof ou personnel : ajoutez-les dans « Profs et personnels »."}</p>`;
+      <span>${fullName(row)}${row.role?` <small class="subtle">· ${e(row.role)}</small>`:""}</span>${row.suggested?pill(suggestion,"green"):pill(row.kind==="prof"?"Prof":"Personnel")}</label>`).join("")
+      :`<p class="hint">${rows.length?(q?"Aucun adulte trouvé.":`Aucun prof rattaché à ${current.kind==="groupe"?"ce groupe":"cette classe"} : recherchez un nom.`):"Aucune fiche prof ou personnel : ajoutez-les dans « Profs et personnels »."}</p>`;
   }
-  async function load(id) {
-    const current=++version;
+  // Classe ou groupe choisi (« classe:id », « groupe:id ») : ses profs sont proposés en premier.
+  let current={kind:"classe",id:""};
+  async function load(value) {
+    const [kind,id]=String(value??"").includes(":")?String(value).split(":"):["classe",value??""];
+    current={kind,id};
+    const request=++version;
     try {
-      const result=await gestion("personnels/accompagnateurs?"+new URLSearchParams({class:id??""}));
-      if(current!==version) return;
+      const result=await gestion("personnels/accompagnateurs?"+new URLSearchParams(kind==="groupe"?{group:id}:{class:id}));
+      if(request!==version) return;
       rows=result.rows; draw();
-    } catch(error) { if(current===version) list.innerHTML=notice(error.message,"error"); }
+    } catch(error) { if(request===version) list.innerHTML=notice(error.message,"error"); }
   }
   search.addEventListener("input",draw);
   list.addEventListener("change",()=>{ for(const input of $$("input[name=staff_ids]",list)) { if(input.checked) keep.add(input.value); else keep.delete(input.value); } });
-  load(classId);
+  load(roster);
   return load;
 }

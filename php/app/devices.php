@@ -258,7 +258,9 @@ const BORNE_COLORS = ['bleu', 'rose', 'rouge', 'vert', 'jaune', 'or', 'orange', 
 /** Affichage de la borne (v1.13) : réglages visuels validés. Même règle que cdi/display.mjs. */
 const DISPLAY_DEFAULTS = ['show_places' => true, 'show_planning' => true, 'scan_animation' => true, 'confirm_seconds' => 4,
     'announcements' => [], 'rules' => ['Travail calme et respect de chacun', 'Ni nourriture ni boisson', 'Téléphone rangé'],
-    'idle_enabled' => true, 'idle_delay' => 60, 'theme' => 'clair', 'color' => 'bleu', 'dark_from' => 17, 'dark_to' => 8];
+    'idle_enabled' => true, 'idle_delay' => 60, 'theme' => 'clair', 'color' => 'bleu', 'dark_from' => 17, 'dark_to' => 8,
+    // Écran tactile (v1.21) : désactivé par défaut, la borne se pilote à la douchette et au clavier.
+    'touch' => false];
 
 function displayText(mixed $value, int $limit): string
 {
@@ -271,7 +273,7 @@ function checkDisplay(mixed $data): array
         fail(400, 'Les réglages d’affichage sont incomplets.');
     }
     $out = DISPLAY_DEFAULTS;
-    foreach (['show_places', 'show_planning', 'scan_animation', 'idle_enabled'] as $key) {
+    foreach (['show_places', 'show_planning', 'scan_animation', 'idle_enabled', 'touch'] as $key) {
         if (array_key_exists($key, $data)) {
             if (!is_bool($data[$key])) {
                 fail(400, 'Les réglages d’affichage sont incomplets.');

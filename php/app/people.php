@@ -27,38 +27,64 @@ function className(mixed $value): string
     return label($value, 'Le nom de la classe', 45);
 }
 
-function insertClass(Store $db, string $name): string
+function insertClass(Store $db, string $name, ?string $newId = null): string
 {
     $key = normalize($name);
     $existing = $db->one('SELECT id FROM classes WHERE normalized=?', $key);
     if ($existing) {
         return $existing['id'];
     }
-    $id = uid();
+    $id = $newId ?? uid();
     $db->run('INSERT INTO classes VALUES (?,?,?)', $id, $name, $key);
     return $id;
 }
 
-function persistStudent(Store $db, array $s, string $class, ?string $existing, bool $activate): void
+function persistStudent(Store $db, array $s, string $class, ?string $existing, bool $activate, ?string $newId = null): string
 {
     $fields = [$s['first_name'], $s['last_name'], $s['search_name'], $s['name_key'], $class];
     if ($existing === null) {
-        $db->run('INSERT INTO students VALUES (?,?,?,?,?,?,?,?,1)', uid(), ...[...$fields, barcode(), $s['external_id']]);
-        return;
+        $id = $newId ?? uid();
+        $db->run('INSERT INTO students (id,first_name,last_name,search_name,name_key,class_id,code,external_id,active) VALUES (?,?,?,?,?,?,?,?,1)',
+            $id, ...[...$fields, barcode(), $s['external_id']]);
+        return $id;
     }
     $db->run('UPDATE students SET first_name=?,last_name=?,search_name=?,name_key=?,class_id=?,
         external_id=?,active=CASE WHEN ?=1 THEN 1 ELSE active END WHERE id=?',
         ...[...$fields, $s['external_id'], $activate, $existing]);
+    return $existing;
 }
 
-function importStudents(Store $db, array $body): array
+/** Noms de groupes d’une ligne d’import (Pronote : colonne Groupes) : 65 caractères au plus, 40 groupes par élève. */
+function importGroupNames(mixed $value): array
 {
+    if ($value === null) {
+        return [];
+    }
+    if (!is_array($value) || !array_is_list($value) || count($value) > 40) {
+        fail(400, 'La liste des groupes est invalide.');
+    }
+    $out = [];
+    foreach ($value as $item) {
+        if (!is_string($item)) {
+            fail(400, 'La liste des groupes est invalide.');
+        }
+        $name = mb_substr(clean($item), 0, 65, 'UTF-8');
+        if (words($name) !== '') {
+            $out[normalize($name)] ??= $name;
+        }
+    }
+    return $out;
+}
+
+function importStudents(Store $db, array $body, ?array $me = null, ?int $clock = null): array
+{
+    $clock ??= clockMs();
     $rows = $body['rows'] ?? null;
     if (!is_array($rows) || !array_is_list($rows) || count($rows) < 1 || count($rows) > 5000) {
         fail(400, 'L’import accepte de 1 à 5 000 lignes.');
     }
     $classes = array_column($db->all('SELECT * FROM classes'), 'id', 'normalized');
-    $students = $db->all('SELECT s.id,s.external_id,s.name_key,c.normalized AS class_key ' . PEOPLE_JOIN);
+    $students = $db->all('SELECT s.id,s.active,s.external_id,s.name_key,s.class_id,c.normalized AS class_key ' . PEOPLE_JOIN);
     $byRef = $byName = [];
     foreach ($students as $student) {
         $byName[$student['name_key'] . '|' . $student['class_key']][] = $student;
@@ -66,8 +92,9 @@ function importStudents(Store $db, array $body): array
             $byRef[$student['external_id']] = $student;
         }
     }
-    $incoming = $classNames = $seen = $targeted = $errors = [];
-    $added = $updated = $skipped = 0;
+    $groupIds = array_column($db->all('SELECT id,normalized FROM school_groups'), 'id', 'normalized');
+    $incoming = $classNames = $seen = $targeted = $errors = $newGroups = $touchedGroups = [];
+    $added = $updated = $skipped = $memberships = 0;
     foreach ($rows as $i => $raw) {
         try {
             if (!is_array($raw)) {
@@ -79,6 +106,7 @@ function importStudents(Store $db, array $body): array
             $nameClass = $s['name_key'] . '|' . $key;
             $ref = $s['external_id'];
             $inputKey = $ref !== null ? 'ref:' . $ref : 'name:' . $nameClass;
+            $rowGroups = importGroupNames($raw['groups'] ?? null);
             if (isset($seen[$inputKey])) {
                 ++$skipped;
                 continue;
@@ -93,6 +121,9 @@ function importStudents(Store $db, array $body): array
                     fail(409, 'Plusieurs élèves correspondent. Utilisez un identifiant externe unique.');
                 }
                 $existing = $matches[0] ?? null;
+            }
+            if ($existing !== null && str_starts_with((string) $existing['class_id'], 'personnes-')) {
+                fail(409, 'Cet identifiant externe appartient à une fiche prof ou personnel.');
             }
             $id = $existing['id'] ?? null;
             if ($id !== null && isset($targeted[$id])) {
@@ -109,29 +140,58 @@ function importStudents(Store $db, array $body): array
                 $s['external_id'] ??= $existing['external_id'];
                 ++$updated;
             }
-            $incoming[] = [$s, $key, $id];
+            // Groupes (Pronote…) : créés s’ils manquent, composition remplacée par celle du fichier.
+            foreach ($rowGroups as $groupKey => $groupName) {
+                if (!isset($groupIds[$groupKey])) {
+                    $groupIds[$groupKey] = uid();
+                    $newGroups[$groupKey] = $groupName;
+                }
+                $touchedGroups[$groupKey] = true;
+                ++$memberships;
+            }
+            $incoming[] = [$s, $key, $id, array_keys($rowGroups), $id ?? uid()];
         } catch (RequestError $error) {
             $errors[] = ['line' => $i + 2, 'message' => $error->getMessage()];
         }
     }
+    // Fin d’année ou départs : les élèves absents du fichier sont retirés de la borne (fiches conservées, réactivables).
+    $retired = ($body['retire_missing'] ?? false) === true ? array_values(array_map(static fn ($row) => $row['id'], array_filter($students,
+        static fn ($row) => (int) $row['active'] === 1 && !str_starts_with((string) $row['class_id'], 'personnes-') && !isset($targeted[$row['id']])))) : [];
     $result = ['added' => $added, 'updated' => $updated, 'classes' => count($classNames),
-        'skipped' => $skipped, 'errors' => $errors];
+        'skipped' => $skipped, 'errors' => $errors, 'groups' => count($touchedGroups), 'new_groups' => count($newGroups),
+        'memberships' => $memberships, 'retired' => count($retired)];
     if (!empty($body['preview'])) {
         return $result;
     }
     if ($errors) {
         fail(400, 'Corrigez les lignes signalées avant de confirmer l’import.');
     }
-    foreach ($classNames as $key => $name) {
-        $classes[$key] = insertClass($db, $name);
+    $logId = null;
+    if ($me !== null) {
+        $logId = uid();
+        $newClassIds = [];
+        foreach ($classNames as $key => $name) {
+            $newClassIds[$key] = uid();
+        }
+        importLog($db, $me, $logId, 'eleves', clean($body['source'] ?? null), $clock,
+            array_map(static fn ($row) => $row[4], array_filter($incoming, static fn ($row) => $row[2] === null)), array_values($newClassIds),
+            array_map(static fn ($key) => $groupIds[$key], array_keys($newGroups)), $retired, array_keys($targeted), array_keys($touchedGroups));
     }
+    $created = 0;
+    foreach ($classNames as $key => $name) {
+        $classes[$key] = insertClass($db, $name, $newClassIds[$key] ?? null);
+        ++$created;
+    }
+    $result['classes'] = $created;
     // Appliquer les changements de classe avant de rechercher les doublons parmi les nouvelles fiches.
-    foreach ($incoming as [$s, $key, $id]) {
+    $kept = [];
+    foreach ($incoming as [$s, $key, $id, $groups, $target]) {
         if ($id !== null) {
             persistStudent($db, $s, $classes[$key], $id, true);
+            $kept[] = [$target, $groups];
         }
     }
-    foreach ($incoming as [$s, $key, $id]) {
+    foreach ($incoming as [$s, $key, $id, $groups, $target]) {
         if ($id !== null) {
             continue;
         }
@@ -142,9 +202,30 @@ function importStudents(Store $db, array $body): array
             ++$result['skipped'];
             continue;
         }
-        persistStudent($db, $s, $class, null, true);
+        persistStudent($db, $s, $class, null, true, $target);
+        $kept[] = [$target, $groups];
     }
-    return $result;
+    foreach ($newGroups as $key => $name) {
+        $db->run('INSERT OR IGNORE INTO school_groups(id,name,normalized,active) VALUES (?,?,?,1)', $groupIds[$key], $name, $key);
+    }
+    $keys = jsonData(array_keys($touchedGroups));
+    $db->run('UPDATE school_groups SET active=1 WHERE normalized IN (SELECT value FROM json_each(?))', $keys);
+    $db->run('DELETE FROM group_members WHERE group_id IN (SELECT id FROM school_groups WHERE normalized IN (SELECT value FROM json_each(?)))', $keys);
+    foreach ($kept as [$student, $groups]) {
+        foreach ($groups as $groupKey) {
+            $db->run('INSERT OR IGNORE INTO group_members SELECT id,? FROM school_groups WHERE normalized=?', $student, $groupKey);
+        }
+    }
+    if ($retired !== []) {
+        $db->run('UPDATE students SET active=0 WHERE id IN (SELECT value FROM json_each(?))', jsonData($retired));
+        $db->run('UPDATE visits SET ended_at=? WHERE ended_at IS NULL AND expires_at>? AND student_id IN (SELECT value FROM json_each(?))', $clock, $clock, jsonData($retired));
+    }
+    if ($me !== null) {
+        $db->run('UPDATE import_log SET summary=? WHERE id=?', jsonData(['added' => $result['added'], 'updated' => $result['updated'],
+            'classes' => $result['classes'], 'groups' => $result['groups'], 'retired' => $result['retired']]), $logId);
+        audit($db, $me, 'confidentialite', 'Import d’élèves', 'Élèves', null, ['lignes' => count($rows), 'groupes' => count($touchedGroups), 'retirés' => count($retired)]);
+    }
+    return $result + ['import_id' => $logId];
 }
 
 function classesResource(Store $db, string $method, ?string $id, array $me): array
@@ -233,7 +314,8 @@ function studentsResource(Store $db, string $method, ?string $id, array $me, int
         $extra = $badges ? ',s.code' : '';
         $external = !$badges && $canEdit ? ',s.external_id' : '';
         return ['rows' => $db->all('SELECT ' . PERSON_COLUMNS . $extra . $external . ' ' . PEOPLE_JOIN .
-            " WHERE s.active=? AND ((?='' AND s.class_id NOT LIKE 'personnes-%') OR s.class_id=?) $where ORDER BY s.last_name,s.first_name,c.name LIMIT 5000",
+            " WHERE s.active=? AND ((?='' AND s.class_id NOT LIKE 'personnes-%') OR s.class_id=?) $where
+            AND NOT EXISTS(SELECT 1 FROM trash_items t WHERE t.kind<>'groupe' AND t.item_id=s.id) ORDER BY s.last_name,s.first_name,c.name LIMIT 5000",
             $active, $class, $class, ...$search)];
     }
     need($me, 'eleves');

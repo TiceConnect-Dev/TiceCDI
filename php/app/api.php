@@ -252,6 +252,10 @@ function managementResource(Store $db, string $path, string $method, int $clock)
     if ($staff !== null) {
         return $staff;
     }
+    $bulk = bulkResource($db, $path, $method, $me, $clock);
+    if ($bulk !== null) {
+        return $bulk;
+    }
     if ($path === '/api/gestion/borne/activation' && in_array($method, ['POST','DELETE'], true)) {
         need($me, 'borne');
         if ($method === 'POST') {
@@ -456,7 +460,7 @@ function managementResource(Store $db, string $path, string $method, int $clock)
     }
     if (in_array($method, ['GET', 'PATCH'], true) && preg_match('~^/api/gestion/groupes/([a-f0-9-]+)$~D', $path, $matches)) {
         need($me, ...($method === 'GET' ? ['groupes', 'groupes_voir'] : ['groupes']));
-        return $method === 'GET' ? ['rows' => members($db, $matches[1])] : saveGroup($db, $me, $matches[1], requestData());
+        return $method === 'GET' ? ['rows' => members($db, $matches[1]), 'staff' => groupStaff($db, $matches[1])] : saveGroup($db, $me, $matches[1], requestData());
     }
     if ($path === '/api/gestion/seances/effectif' && $method === 'GET') {
         need($me, 'arrivees');
@@ -518,7 +522,7 @@ function managementResource(Store $db, string $path, string $method, int $clock)
     }
     if ($path === '/api/gestion/import' && $method === 'POST') {
         need($me, 'import');
-        return importStudents($db, requestData());
+        return importStudents($db, requestData(), $me, $clock);
     }
     fail(404, 'Action introuvable.');
 }

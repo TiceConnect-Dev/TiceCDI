@@ -7,7 +7,8 @@ import { checkDisplay, displaySettings, kioskToday } from "./display.mjs";
 import { activationCode, cardCode, codeDigest, deviceExpiry, deviceSettings, devicesApi, kioskKeyHeader, kioskLabel, rankMatches, searchTokens, touchDevice } from "./devices.mjs";
 import { exportBackup, inspectBackup, maxBackupBytes, restoreBackup } from "./backup.mjs";
 import { occupancy, seatsSql } from "./capacity.mjs";
-import { changeCall, changeCompanions, changeGroup, finishSession, groups, members, roster, sessionDetail, sessionsList, startSession } from "./school.mjs";
+import { changeCall, changeCompanions, changeGroup, finishSession, groupStaff, groups, members, roster, sessionDetail, sessionsList, startSession } from "./school.mjs";
+import { bulkApi, importLog } from "./bulk.mjs";
 import { archiveRows, rollover, years } from "./school-year.mjs";
 import { changeSlot, duplicateWeek, hourLength as HOUR, kioskClosure, normalizeHours, openingHours, parisClock, parisMidnight, presenceDeadline, saveOpeningHours, shiftDay, validDay, weekday, weekPlanning } from "./calendar.mjs";
 import { classRoster, groupArrival } from "./operations.mjs";
@@ -217,11 +218,18 @@ async function saveStudent(m, body, studentId) {
   }
   return { ok: true };
 }
-async function importStudents(m, data) {
+// Noms de groupes d’une ligne d’import (Pronote : colonne Groupes) : 65 caractères au plus, 40 groupes par élève.
+function groupNames(value) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > 40 || value.some((item) => typeof item !== "string")) fail(400, "La liste des groupes est invalide.");
+  return [...new Map(value.map((item) => clean(item).slice(0, 65)).filter((item) => words(item)).map((item) => [normalize(item), item])).entries()];
+}
+async function importStudents(m, data, me = null, clock = Date.now()) {
   if (!Array.isArray(data.rows) || !data.rows.length || data.rows.length > 5000) fail(400, "L’import accepte de 1 à 5 000 lignes.");
-  const [classes, students] = await Promise.all([
+  const [classes, students, knownGroups] = await Promise.all([
     m.list("SELECT * FROM classes"),
-    m.list("SELECT s.id,s.active,s.external_id,s.name_key,c.normalized AS class_key FROM students s JOIN classes c ON c.id=s.class_id"),
+    m.list("SELECT s.id,s.active,s.external_id,s.name_key,s.class_id,c.normalized AS class_key FROM students s JOIN classes c ON c.id=s.class_id"),
+    m.list("SELECT id,normalized FROM school_groups"),
   ]);
   const byClass = new Map(classes.map((c) => [c.normalized, c]));
   const byRef = new Map(students.filter((s) => s.external_id).map((s) => [s.external_id, s]));
@@ -231,12 +239,14 @@ async function importStudents(m, data) {
     if (!byName.has(key)) byName.set(key, []);
     byName.get(key).push(s);
   }
+  const groupIds = new Map(knownGroups.map((g) => [g.normalized, g.id]));
   const newClasses = [];
   const newStudents = [];
   const updates = [];
   const errors = [];
   const inputKeys = new Set();
   const targetedIds = new Set();
+  const newGroups = new Map(), memberships = [], touchedGroups = new Set();
   let skipped = 0;
   for (const [index, raw] of data.rows.entries()) {
     try {
@@ -246,6 +256,7 @@ async function importStudents(m, data) {
       const normalized = normalize(name);
       const nameClass = s.name_key + "|" + normalized;
       const key = s.external_id ? "ref:" + s.external_id : "name:" + nameClass;
+      const rowGroups = groupNames(raw.groups);
       if (inputKeys.has(key)) { skipped++; continue; }
       const matches = byName.get(nameClass) ?? [];
       let existing = s.external_id ? byRef.get(s.external_id) : null;
@@ -254,6 +265,7 @@ async function importStudents(m, data) {
         if (candidates.length > 1) fail(409, "Plusieurs élèves correspondent. Utilisez un identifiant externe unique.");
         existing = candidates[0];
       }
+      if (existing?.class_id?.startsWith("personnes-")) fail(409, "Cet identifiant externe appartient à une fiche prof ou personnel.");
       if (existing && targetedIds.has(existing.id)) fail(409, "Cet élève apparaît plusieurs fois dans le fichier.");
       inputKeys.add(key);
       if (!byClass.has(normalized)) {
@@ -270,15 +282,29 @@ async function importStudents(m, data) {
         entry.code = barcode();
         newStudents.push(entry);
       }
+      // Groupes (Pronote…) : créés s’ils manquent, composition remplacée par celle du fichier.
+      for (const [groupKey, groupName] of rowGroups) {
+        if (!groupIds.has(groupKey)) { const created = id(); groupIds.set(groupKey, created); newGroups.set(groupKey, { id:created, name:groupName, normalized:groupKey }); }
+        touchedGroups.add(groupKey);
+        memberships.push({ group_id:groupIds.get(groupKey), student_id:entry.id });
+      }
     } catch (error) {
       if (!(error instanceof InputError)) throw error;
       errors.push({ line: index + 2, message: error.message });
     }
   }
-  let result = { added: newStudents.length, updated: updates.length, classes: newClasses.length, skipped, errors };
+  // Fin d’année ou départs : les élèves absents du fichier sont retirés de la borne (fiches conservées, réactivables).
+  const retired = data.retire_missing === true
+    ? students.filter((s) => s.active === 1 && !s.class_id.startsWith("personnes-") && !targetedIds.has(s.id)).map((s) => s.id) : [];
+  let result = { added: newStudents.length, updated: updates.length, classes: newClasses.length, skipped, errors,
+    groups:touchedGroups.size, new_groups:newGroups.size, memberships:memberships.length, retired:retired.length };
   if (data.preview) return result;
   if (errors.length) fail(400, "Corrigez les lignes signalées avant de confirmer l’import.");
+  const logId = me ? id() : null;
+  const groupKeys = JSON.stringify([...touchedGroups]);
   const finished = await m.batch([
+    ...(me ? [importLog(m, me, { id:logId, kind:"eleves", source:clean(data.source), clock, created:newStudents.map((row) => row.id),
+      classes:newClasses.map((row) => row.id), groups:[...newGroups.values()].map((row) => row.id), retired, touched:[...targetedIds], groupKeys:[...touchedGroups] })] : []),
     m.stmt(`INSERT OR IGNORE INTO classes
       SELECT value->>'id',value->>'name',value->>'normalized' FROM json_each(?)`, JSON.stringify(newClasses)),
     m.stmt(`WITH incoming AS (SELECT value AS j FROM json_each(?))
@@ -291,9 +317,21 @@ async function importStudents(m, data) {
       FROM (SELECT value AS j FROM json_each(?)) JOIN classes c ON c.normalized=j->>'class_key'
       WHERE (j->>'external_id') IS NOT NULL OR NOT EXISTS (
         SELECT 1 FROM students s WHERE s.name_key=j->>'name_key' AND s.class_id=c.id)`, JSON.stringify(newStudents)),
+    m.stmt(`INSERT OR IGNORE INTO school_groups(id,name,normalized,active) SELECT value->>'id',value->>'name',value->>'normalized',1 FROM json_each(?)`,
+      JSON.stringify([...newGroups.values()])),
+    m.stmt("UPDATE school_groups SET active=1 WHERE normalized IN (SELECT value FROM json_each(?))", groupKeys),
+    m.stmt("DELETE FROM group_members WHERE group_id IN (SELECT id FROM school_groups WHERE normalized IN (SELECT value FROM json_each(?)))", groupKeys),
+    m.stmt(`INSERT OR IGNORE INTO group_members SELECT value->>'group_id',value->>'student_id' FROM json_each(?)
+      WHERE EXISTS(SELECT 1 FROM students WHERE id=value->>'student_id') AND EXISTS(SELECT 1 FROM school_groups WHERE id=value->>'group_id')`, JSON.stringify(memberships)),
+    m.stmt("UPDATE students SET active=0 WHERE id IN (SELECT value FROM json_each(?))", JSON.stringify(retired)),
+    m.stmt("UPDATE visits SET ended_at=? WHERE ended_at IS NULL AND expires_at>? AND student_id IN (SELECT value FROM json_each(?))", clock, clock, JSON.stringify(retired)),
+    ...(me ? [audit(m, me, "confidentialite", "Import d’élèves", "Élèves", null, { lignes:data.rows.length, groupes:touchedGroups.size, retirés:retired.length })] : []),
   ]);
-  result = { ...result, classes: changes(finished[0]), updated: changes(finished[1]), added: changes(finished[2]), skipped: skipped + newStudents.length - changes(finished[2]) };
-  return result;
+  const at = me ? 1 : 0;
+  result = { ...result, classes: changes(finished[at]), updated: changes(finished[at + 1]), added: changes(finished[at + 2]), skipped: skipped + newStudents.length - changes(finished[at + 2]) };
+  if (me) await m.run("UPDATE import_log SET summary=? WHERE id=?", JSON.stringify({ added:result.added, updated:result.updated, classes:result.classes,
+    groups:result.groups, retired:result.retired }), logId);
+  return { ...result, import_id:logId };
 }
 const demoRows = [
   ["Emma", "Bernard", "6e A"], ["Hugo", "Moreau", "5e B"], ["Inès", "Dupont", "4e A"], ["Lucas", "Martin", "3e C"],
@@ -526,6 +564,8 @@ async function dispatch(request, env, options) {
   const staff = await staffApi({ m, me, path, method, request, url, clock, json, fail, payload,
     helpers:{ fail, studentData, barcode, id, normalize, InputError } });
   if (staff) return staff;
+  const bulk = await bulkApi({ m, me, path, method, request, clock, json, fail, payload });
+  if (bulk) return bulk;
   if (path==="/api/gestion/borne/activation" && method==="POST") {
     need("borne");
     const data=request.headers.get("content-type")?.startsWith("application/json") ? await payload(request) : {};
@@ -697,7 +737,7 @@ async function dispatch(request, env, options) {
   }
   if ((path==="/api/gestion/groupes" && method==="POST") || (groupItem && ["GET","PATCH"].includes(method))) {
     need(...(method==="GET" ? ["groupes","groupes_voir"] : ["groupes"]));
-    if (method==="GET") return json({rows:await members(m,groupItem,fail)});
+    if (method==="GET") return json({rows:await members(m,groupItem,fail),staff:await groupStaff(m,groupItem)});
     return json(await changeGroup(m,me,groupItem,await payload(request),fail,label,normalize));
   }
   if (path==="/api/gestion/seances/effectif" && method==="GET") {
@@ -801,7 +841,7 @@ async function dispatch(request, env, options) {
 
   if (path === "/api/gestion/import" && method === "POST") {
     need("import");
-    return json(await importStudents(m, await payload(request)));
+    return json(await importStudents(m, await payload(request), me, clock));
   }
   // Notifications du personnel (24 dernières heures).
   if (path==="/api/gestion/notifications" && method==="GET") {
@@ -966,7 +1006,8 @@ async function dispatch(request, env, options) {
       const extra = forBadges ? ",s.code" : "";
       const external = !forBadges && me.rights.includes("eleves") ? ",s.external_id" : "";
       return json({ rows: await m.list(`SELECT ${personColumns}${extra}${external} FROM students s JOIN classes c ON c.id=s.class_id
-        WHERE s.active=? AND ((?='' AND s.class_id NOT LIKE 'personnes-%') OR s.class_id=?) ${query} ORDER BY s.last_name,s.first_name,c.name LIMIT 5000`, active, classId, classId, ...search) });
+        WHERE s.active=? AND ((?='' AND s.class_id NOT LIKE 'personnes-%') OR s.class_id=?) ${query}
+        AND NOT EXISTS(SELECT 1 FROM trash_items t WHERE t.kind<>'groupe' AND t.item_id=s.id) ORDER BY s.last_name,s.first_name,c.name LIMIT 5000`, active, classId, classId, ...search) });
     }
     if ((method === "POST" && !itemId) || (method === "PATCH" && itemId)) {
       need("eleves");

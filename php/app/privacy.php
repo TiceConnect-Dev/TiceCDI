@@ -69,9 +69,35 @@ function rotateBackups(Store $db): void
         LIMIT (SELECT backup_limit FROM privacy_settings WHERE id=1))');
 }
 
+// Corbeille (v1.21) : mêmes requêtes que cdi/bulk.mjs.
+const TRASH_DAYS = 30;
+const TRASH_MS = TRASH_DAYS * DAY_MS;
+const PERSON_KIND = "CASE s.class_id WHEN 'personnes-prof' THEN 'prof' WHEN 'personnes-personnel' THEN 'personnel' ELSE 'eleve' END";
+
+/** Suppression définitive des éléments de la corbeille qui vérifient la condition (expiration ou demande explicite). */
+function trashPurge(Store $db, int $clock, string $condition, mixed ...$params): void
+{
+    $groups = "SELECT t.item_id FROM trash_items t JOIN school_groups g ON g.id=t.item_id WHERE t.kind='groupe' AND g.active=0 AND ($condition)";
+    // Une fiche est supprimée comme un effacement (passages gardés en compteurs anonymes), sans vider les sauvegardes.
+    $db->run("INSERT INTO privacy_tasks(op,clock,student_id) SELECT 'trash',?,t.item_id FROM trash_items t JOIN students s ON s.id=t.item_id
+        WHERE t.kind<>'groupe' AND s.active=0 AND ($condition)", $clock, ...$params);
+    $db->run("UPDATE planning SET group_id=NULL WHERE group_id IN ($groups)", ...$params);
+    $db->run("DELETE FROM school_groups WHERE active=0 AND id IN ($groups)", ...$params);
+    $db->run("DELETE FROM trash_items WHERE (kind='groupe' AND item_id NOT IN (SELECT id FROM school_groups))
+        OR (kind<>'groupe' AND item_id NOT IN (SELECT id FROM students))");
+}
+
+function trashExpiry(Store $db, int $clock): void
+{
+    trashPurge($db, $clock, 'deleted_at<?', $clock - TRASH_MS);
+    $db->run('DELETE FROM trash_items WHERE deleted_at<?', $clock - TRASH_MS);
+}
+
 function maintain(Store $db, int $clock): array
 {
     $settings = privacySettings($db);
+    // Corbeille : les éléments supprimés depuis plus de 30 jours disparaissent avant la purge habituelle.
+    trashExpiry($db, $clock);
     task($db, $settings, $clock);
     if ($settings['purge_enabled']) {
         rotateBackups($db);

@@ -12,11 +12,11 @@
 | --- | --- |
 | **Pointage** | Entrée ou sortie par carte CDI sur un poste activé par le personnel. Échéance calculée à l’heure pleine et prolongation par le CDI. |
 | **Planning** | Horaires, réservations, fermetures, PDF et version HTML en tableau. Affichage sans connexion configurable, limité aux horaires et aux statuts. |
-| **Gestion** | Annuaire des élèves, profs et personnels (imports SIECLE, Pronote, STS-Web), accompagnateurs des classes, fiches d’appel internes, présences, restrictions d’accès et dossiers individuels selon les habilitations. |
+| **Gestion** | Annuaire des élèves, profs et personnels (import unifié SIECLE, Pronote, STS-Web, avec les groupes Pronote et leurs profs), sélection multiple et actions groupées, corbeille de 30 jours, journal des imports avec annulation du dernier, fiches d’appel internes, présences, restrictions d’accès et dossiers individuels selon les habilitations. |
 | **Fréquentation** | Tableau de bord avec graphiques (évolution, jours, heures, niveaux, classes, durées, types de venue) et analyse détaillée croisée (public, prof accompagnateur, discipline, heure d’arrivée, durée de présence) ; totaux et répartitions anonymes conservés après la purge. |
 | **Administration** | Réglages de l’établissement, notices, fiche de registre, comptes nominatifs, purge et sauvegardes chiffrées. |
 | **Sécurité** | Connexion par l’ENT (CAS ou OpenID Connect), double authentification (TOTP) facultative ou exigée, codes de secours, déconnexion après inactivité, sessions révocables, alertes d’échecs de connexion. |
-| **Confort** | Thème sombre, borne installable, compatible douchettes QWERTY/AZERTY, places libres sur l’écran public, imports Pronote et SIECLE, rapport PDF de fréquentation. |
+| **Confort** | Thème sombre, borne installable avec ou sans écran tactile (clavier et douchette), compatible douchettes QWERTY/AZERTY, cartes codes-barres sur planches d’étiquettes (Avery L7159 et autres, gabarit libre) en PDF à l’échelle, places libres sur l’écran public, rapport PDF de fréquentation. |
 
 ## Installation
 

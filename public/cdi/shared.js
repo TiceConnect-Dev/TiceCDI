@@ -167,7 +167,10 @@ export function csvRows(text) {
     first:["prenom", "prenoms", "prenom1", "premierprenom", "prenomeleve", "prenomdeleve", "first", "firstname"],
     full:["eleve", "eleves", "nomprenom", "nometprenom", "nomprenomeleve", "identite"],
     group:["classe", "classes", "fullclass", "classname", "division", "divisions", "classedivision", "codedivision", "codestructure", "libelleclasse"],
-    reference:["id", "identifiantinterne", "identifiant", "identifiantexterne", "numeroeleve", "externalid", "eleveid", "numerointerne", "idinterne"],
+    reference:["id", "ident", "identifiantinterne", "identifiant", "identifiantexterne", "numeroeleve", "externalid", "eleveid", "numerointerne", "idinterne"],
+    // Export Pronote des élèves (EXP_ELEVE) : groupes de l’élève et date de sortie de l’établissement.
+    groups:["groupes", "groupe", "groups", "groupeseleve"],
+    left:["datesortie", "datedesortie"],
   };
   const headerAt = grid.slice(0, 6).findIndex((row) => {
     const names = row.map(simplify);
@@ -178,6 +181,9 @@ export function csvRows(text) {
   const headers = grid.splice(0, headerAt + 1).at(-1).map(simplify);
   const index = (names) => headers.findIndex((name) => names.includes(name));
   const last = index(aliases.last), first = index(aliases.first), full = index(aliases.full), group = index(aliases.group), reference = index(aliases.reference);
+  const groups = index(aliases.groups), left = index(aliases.left), now = new Date().toISOString().slice(0, 10);
+  // « 01/11/2026 » → départ effectif à cette date (élève sorti si la date est passée).
+  const gone = (value) => { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(value ?? "").trim()); return Boolean(m) && `${m[3]}-${m[2]}-${m[1]}` <= now; };
   const body = grid.filter((fields) => fields.some(Boolean));
   if (body.some((fields) => fields.length !== headers.length && fields.length !== headers.length - 1)) throw new Error("Certaines lignes n’ont pas le même nombre de colonnes que l’en-tête.");
   const pronote = last < 0 || first < 0;
@@ -190,9 +196,13 @@ export function csvRows(text) {
       lastName = words.slice(0, split < 0 ? words.length : Math.max(split, 1)).join(" ");
       firstName = split < 0 ? "" : words.slice(Math.max(split, 1)).join(" ");
     }
-    return { last_name:lastName, first_name:firstName, class_name:(fields[group] ?? "").split(/[,;]/)[0].trim(), external_id:fields[reference] ?? "" };
+    const row = { last_name:lastName, first_name:firstName, class_name:(fields[group] ?? "").split(/[,;]/)[0].trim(), external_id:fields[reference] ?? "" };
+    if (groups >= 0) row.groups = (fields[groups] ?? "").split(/\s*,\s*/).map((name) => name.trim()).filter(Boolean);
+    if (left >= 0) row.left = gone(fields[left]);
+    return row;
   });
-  Object.defineProperty(rows, "format", { value:pronote ? "Pronote (colonne Élève)" : headers.includes("division") || headers.includes("codestructure") ? "SIECLE / ONDE (CSV)" : "CSV" });
+  Object.defineProperty(rows, "format", { value:pronote ? "Pronote (colonne Élève)" : groups >= 0 ? "Pronote (export des élèves)"
+    : headers.includes("division") || headers.includes("codestructure") ? "SIECLE / ONDE (CSV)" : "CSV" });
   return rows;
 }
 
@@ -230,19 +240,24 @@ export function cardCode(value) {
 }
 
 const codePatterns = "212222 222122 222221 121223 121322 131222 122213 122312 132212 221213 221312 231212 112232 122132 122231 113222 123122 123221 223211 221132 221231 213212 223112 312131 311222 321122 321221 312212 322112 322211 212123 212321 232121 111323 131123 131321 112313 132113 132311 211313 231113 231311 112133 112331 132131 113123 113321 133121 313121 211331 231131 213113 213311 213131 311123 311321 331121 312113 312311 332111 314111 221411 431111 111224 111422 121124 121421 141122 141221 112214 112412 122114 122411 142112 142211 241211 221114 413111 241112 134111 111242 121142 121241 114212 124112 124211 411212 421112 421211 212141 214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 114131 311141 411131 211412 211214 211232 2331112".split(" ");
-export function renderBarcode(value) {
-  const values = [...value].map((char) => char.charCodeAt(0) - 32);
+// Code 128 (jeu B) : barres en modules [début, largeur] et largeur totale, sans les zones de silence.
+export function barcodeModules(value) {
+  const values = [...String(value)].map((char) => char.charCodeAt(0) - 32);
   const checksum = values.reduce((total, code, i) => total + code * (i + 1), 104) % 103;
-  let x = 10;
-  let bars = "";
+  let x = 0;
+  const bars = [];
   for (const symbol of [104, ...values, checksum, 106]) {
     [...codePatterns[symbol]].forEach((digit, i) => {
       const width = Number(digit);
-      if (i % 2 === 0) bars += `<rect x="${x}" width="${width}" height="39"/>`;
+      if (i % 2 === 0) bars.push([x, width]);
       x += width;
     });
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${x + 10} 39" preserveAspectRatio="none" fill="#000" shape-rendering="crispEdges" aria-hidden="true">${bars}</svg>`;
+  return { bars, width:x };
+}
+export function renderBarcode(value) {
+  const { bars, width } = barcodeModules(value);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width + 20} 39" preserveAspectRatio="none" fill="#000" shape-rendering="crispEdges" aria-hidden="true">${bars.map(([x, w]) => `<rect x="${x + 10}" width="${w}" height="39"/>`).join("")}</svg>`;
 }
 
 // Écran de chargement : invisible pendant les 300 premières millisecondes (rien ne clignote si la page arrive vite).
