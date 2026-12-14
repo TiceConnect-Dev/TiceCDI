@@ -1,12 +1,25 @@
 <?php
 declare(strict_types=1);
 
+/** Groupes hors corbeille, avec l’effectif actif et les profs ou personnels rattachés (v1.21). */
 function groups(Store $db, bool $all): array
 {
-    $onlyActive = $all ? '' : 'WHERE g.active=1';
-    return $db->all("SELECT g.id,g.name,g.active,count(s.id) AS total FROM school_groups g
-        LEFT JOIN group_members gm ON gm.group_id=g.id LEFT JOIN students s ON s.id=gm.student_id AND s.active=1
-        $onlyActive GROUP BY g.id ORDER BY g.active DESC,g.normalized");
+    $onlyActive = $all ? '' : 'AND g.active=1';
+    return array_map(static fn ($row) => ['staff_names' => $row['staff_names'] ?? ''] + $row, $db->all("SELECT g.id,g.name,g.active,count(s.id) AS total,
+            (SELECT group_concat(name,', ') FROM (SELECT a.first_name||' '||a.last_name AS name FROM group_staff x JOIN students a ON a.id=x.staff_id
+              WHERE x.group_id=g.id AND a.active=1 ORDER BY a.last_name,a.first_name)) AS staff_names
+        FROM school_groups g LEFT JOIN group_members gm ON gm.group_id=g.id LEFT JOIN students s ON s.id=gm.student_id AND s.active=1
+        WHERE NOT EXISTS(SELECT 1 FROM trash_items t WHERE t.kind='groupe' AND t.item_id=g.id) $onlyActive
+        GROUP BY g.id ORDER BY g.active DESC,g.normalized"));
+}
+
+/** Profs et personnels rattachés à un groupe (v1.21). */
+function groupStaff(Store $db, string $id): array
+{
+    return $db->all("SELECT s.id,s.first_name,s.last_name,s.active,coalesce(p.role,'') AS role,
+            CASE s.class_id WHEN 'personnes-prof' THEN 'prof' ELSE 'personnel' END AS kind
+        FROM group_staff x JOIN students s ON s.id=x.staff_id LEFT JOIN staff_profiles p ON p.student_id=s.id
+        WHERE x.group_id=? ORDER BY s.active DESC,s.last_name,s.first_name", $id);
 }
 
 function members(Store $db, string $id): array
@@ -38,10 +51,20 @@ function saveGroup(Store $db, array $me, ?string $id, array $body): array
     }
     $previous = $id === null ? [] : members($db, $id);
     $active = ($body['active'] ?? true) !== false;
+    // Profs et personnels du groupe (facultatif : absent, la liste en place est gardée).
+    $staff = array_key_exists('staff_ids', $body) ? paramIds($body['staff_ids'], 60) : null;
+    if ($staff !== null && (int) $db->one("SELECT count(*) AS total FROM students WHERE id IN (SELECT value FROM json_each(?)) AND class_id LIKE 'personnes-%'",
+        jsonData($staff))['total'] !== count($staff)) {
+        fail(409, 'Un prof ou un personnel n’est plus disponible. Rechargez le groupe.');
+    }
     $db->run('INSERT INTO school_groups (id,name,normalized,active) VALUES (?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET name=excluded.name,normalized=excluded.normalized,active=excluded.active', $key, $name, $normalized, $active);
     $db->run('DELETE FROM group_members WHERE group_id=?', $key);
     $db->run('INSERT INTO group_members SELECT ?,value FROM json_each(?)', $key, $input);
+    if ($staff !== null) {
+        $db->run('DELETE FROM group_staff WHERE group_id=?', $key);
+        $db->run('INSERT INTO group_staff SELECT ?,value FROM json_each(?)', $key, jsonData($staff));
+    }
     audit($db, $me, 'groupes', $before ? 'Modification du groupe' : 'Création du groupe', $name,
         $before ? ['nom' => $before['name'], 'actif' => (bool) $before['active'], 'effectif' => count($previous)] : null,
         ['nom' => $name, 'actif' => $active, 'effectif' => count($selected)]);

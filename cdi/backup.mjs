@@ -17,6 +17,8 @@ const schema = {
   staff_classes: { text: "staff_id class_id", unique: ["staff_id class_id"], references: {staff_id:"students",class_id:"classes"} },
   school_groups: { text: "id name normalized", integer: "active", unique: ["id", "normalized"] },
   group_members: { text: "group_id student_id", unique: ["group_id student_id"], references: {group_id:"school_groups",student_id:"students"} },
+  // Profs et personnels des groupes (v1.21).
+  group_staff: { text: "group_id staff_id", unique: ["group_id staff_id"], references: {group_id:"school_groups",staff_id:"students"} },
   planning: { text: "id day title kind class_id? notes group_id?", integer: "start_min end_min students_allowed", unique: ["id"],
     references: {class_id:"classes",group_id:"school_groups"} },
   attendance: { text: "id plan_id? roster_kind roster_id roster_name title actor", integer: "started_at ended_at? duration",
@@ -97,6 +99,8 @@ function upgradeBackup(backup) {
   // Antérieures à la v1.20 : ni profs ni personnels (classes réservées ajoutées, tables vides).
   if (object(backup?.tables)) {
     for (const name of ["staff_profiles", "staff_classes", "attendance_staff"]) backup.tables[name] ??= [];
+    // Antérieures à la v1.21 : pas de profs ni de personnels rattachés aux groupes.
+    backup.tables.group_staff ??= [];
     const classes = Array.isArray(backup.tables.classes) ? backup.tables.classes : [];
     for (const [id, name, normalized] of [["personnes-prof","Professeurs","~professeurs"],["personnes-personnel","Personnels","~personnels"]]) {
       if (!classes.some(row => object(row) && row.id === id)) classes.push({id, name, normalized});
@@ -163,6 +167,8 @@ export async function restoreBackup(m, me, backup, summary, fail, recovery = [])
     }
     if (chunk.length) statements.push(m.stmt(sql, "[" + chunk.join(",") + "]"));
   }
+  // La corbeille et l’état avant import désignent des fiches de la base remplacée : ils ne s’appliquent plus.
+  statements.push(m.stmt("DELETE FROM trash_items"), m.stmt("UPDATE import_log SET undo=NULL"));
   statements.push(...recovery);
   statements.push(audit(m, me, "sauvegarde", "Restauration d’une sauvegarde", "Données du CDI", null, {
     sauvegarde_du:summary.created_at,

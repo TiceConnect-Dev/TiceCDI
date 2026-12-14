@@ -15,7 +15,7 @@ SOURCE = ROOT / "public/cdi/cdi.css"
 TARGET = ROOT / "public/cdi/theme-dark.css"
 PREFIX = 'html[data-theme="dark"]'
 # Éléments imprimés ou lus par un scanner : toujours sur fond clair.
-KEEP_LIGHT = (".badge", ".qr-code", ".tice-wordmark", ".barcode", ".borne")
+KEEP_LIGHT = (".badge", ".qr-code", ".tice-wordmark", ".barcode", ".borne", ".label-")
 VARIABLES = {
     "--blue": "#8f99ff", "--ink": "#e6e8f5", "--muted": "#a6acc4", "--line": "#2d3252",
     "--canvas": "#0d1020", "--pale": "#1d2245", "--white": "#161a2d", "--green": "#5fd09a", "--red": "#ff8189",

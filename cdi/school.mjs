@@ -15,10 +15,15 @@ function ids(value, fail, max=500) {
   return [...new Set(value)];
 }
 
+// Groupes hors corbeille, avec l’effectif actif et les profs ou personnels rattachés (v1.21).
+export const GROUPS_SQL = `SELECT g.id,g.name,g.active,count(s.id) AS total,
+    (SELECT group_concat(name,', ') FROM (SELECT a.first_name||' '||a.last_name AS name FROM group_staff x JOIN students a ON a.id=x.staff_id
+      WHERE x.group_id=g.id AND a.active=1 ORDER BY a.last_name,a.first_name)) AS staff_names
+  FROM school_groups g LEFT JOIN group_members gm ON gm.group_id=g.id LEFT JOIN students s ON s.id=gm.student_id AND s.active=1
+  WHERE NOT EXISTS(SELECT 1 FROM trash_items t WHERE t.kind='groupe' AND t.item_id=g.id)
+  GROUP BY g.id ORDER BY g.active DESC,g.normalized`;
 export async function groups(m) {
-  return m.list(`SELECT g.id,g.name,g.active,count(s.id) AS total FROM school_groups g
-    LEFT JOIN group_members gm ON gm.group_id=g.id LEFT JOIN students s ON s.id=gm.student_id AND s.active=1
-    GROUP BY g.id ORDER BY g.active DESC,g.normalized`);
+  return (await m.list(GROUPS_SQL)).map((row) => ({ ...row, staff_names:row.staff_names ?? "" }));
 }
 
 export async function roster(m, kind, ident, fail) {
@@ -37,6 +42,13 @@ export async function members(m, ident, fail) {
     JOIN students s ON s.id=g.student_id JOIN classes c ON c.id=s.class_id WHERE g.group_id=?
     ORDER BY s.active DESC,s.last_name,s.first_name`,ident);
 }
+// Profs et personnels rattachés à un groupe (v1.21).
+export async function groupStaff(m, ident) {
+  return m.list(`SELECT s.id,s.first_name,s.last_name,s.active,coalesce(p.role,'') AS role,
+      CASE s.class_id WHEN 'personnes-prof' THEN 'prof' ELSE 'personnel' END AS kind
+    FROM group_staff x JOIN students s ON s.id=x.staff_id LEFT JOIN staff_profiles p ON p.student_id=s.id
+    WHERE x.group_id=? ORDER BY s.active DESC,s.last_name,s.first_name`,ident);
+}
 
 export async function changeGroup(m, me, ident, body, fail, label, normalize) {
   const name=label(body.name,"Le nom du groupe",65);
@@ -51,11 +63,18 @@ export async function changeGroup(m, me, ident, body, fail, label, normalize) {
   if (existing.total!==selected.length) fail(409,"Actualisez la liste des élèves du groupe.");
   const previous=ident ? await members(m,ident,fail) : [];
   const active=body.active===false ? 0 : 1;
+  // Profs et personnels du groupe (facultatif : absent, la liste en place est gardée).
+  const staffIds=body.staff_ids===undefined ? null : ids(body.staff_ids,fail,60);
+  const staffJson=JSON.stringify(staffIds ?? []);
+  if (staffIds && (await m.one("SELECT count(*) AS total FROM students WHERE id IN (SELECT value FROM json_each(?)) AND class_id LIKE 'personnes-%'",staffJson)).total!==staffIds.length)
+    fail(409,"Un prof ou un personnel n’est plus disponible. Rechargez le groupe.");
   await m.batch([
     m.stmt(`INSERT INTO school_groups(id,name,normalized,active) VALUES(?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET name=excluded.name,normalized=excluded.normalized,active=excluded.active`,groupId,name,key,active),
     m.stmt("DELETE FROM group_members WHERE group_id=?",groupId),
     m.stmt("INSERT INTO group_members SELECT ?,value FROM json_each(?)",groupId,encoded),
+    ...(staffIds ? [m.stmt("DELETE FROM group_staff WHERE group_id=?",groupId),
+      m.stmt("INSERT INTO group_staff SELECT ?,value FROM json_each(?)",groupId,staffJson)] : []),
     audit(m,me,"groupes",ident?"Modification du groupe":"Création du groupe",name,
       before ? { nom:before.name, actif:Boolean(before.active), effectif:previous.length } : null,
       { nom:name, actif:Boolean(active), effectif:selected.length }),

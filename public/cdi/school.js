@@ -1,6 +1,7 @@
 import { api, day, e, fullName, icon, notice, time, urlFor } from "./shared.js";
 import { button, saveFile, timeLabel } from "./schedule.js";
 import { bindCompanions, companionField } from "./staff.js";
+import { bindSelection, bulkBar, runBulk, selectCell, selectHead } from "./bulk.js";
 
 const $=(q,root=document)=>root.querySelector(q);
 const $$=(q,root=document)=>[...root.querySelectorAll(q)];
@@ -84,9 +85,9 @@ export async function startCall(classes,dialogForm,options={}) {
         }
         roster.addEventListener("change",update);
         all.addEventListener("change",()=>{items().forEach(input=>{input.checked=all.checked;});update();});
-        // Accompagnateurs : les profs de la classe choisie sont proposés en premier.
-        const companions=bindCompanions(form,selectedKind==="classe"?selected:"");
-        form.elements.roster.addEventListener("change",()=>{ const [kind,id]=form.elements.roster.value.split(":"); companions?.(kind==="classe"?id:""); });
+        // Accompagnateurs : les profs de la classe ou du groupe choisi sont proposés en premier.
+        const companions=bindCompanions(form,selected?selectedKind+":"+selected:"");
+        form.elements.roster.addEventListener("change",()=>companions?.(form.elements.roster.value));
         form.elements.roster.addEventListener("change",load);
         load();
       },
@@ -161,7 +162,7 @@ export async function renderSessions(target,context) {
       dialogForm("Accompagnateurs de la séance",companionField((session.staff??[]).map(person=>person.staff_id)),"Enregistrer",async form=>{
         data=await gestion("seances/"+ident+"/accompagnateurs","PATCH",{staff_ids:new FormData(form).getAll("staff_ids")});
         return "Accompagnateurs mis à jour.";
-      },{refresh:draw,ready:form=>bindCompanions(form,session.roster_kind==="classe"?session.roster_id:"")});
+      },{refresh:draw,ready:form=>bindCompanions(form,session.roster_kind+":"+session.roster_id)});
     });
     $("#keep-at-cdi",target)?.addEventListener("click",()=>{
       const linked=rows.filter(row=>row.active);
@@ -176,24 +177,56 @@ export async function renderSessions(target,context) {
   draw();
 }
 
-export async function renderGroups(target,{section,dialogForm,toast}) {
+export async function renderGroups(target,{section,dialogForm,toast,canEdit=true}) {
   const {rows}=await gestion("groupes");
-  target.innerHTML=section("Groupes hors classe","Compose des groupes avec des élèves de plusieurs classes pour les utiliser dans le planning et les appels.",
-    button("Créer un groupe","plus",'id="new-group"',"primary"))+`<section class="panel table-panel">
-    ${rows.length?table(["Groupe","Élèves actifs","État",""],rows.map(row=>`<tr><td><strong>${e(row.name)}</strong></td><td>${row.total}</td>
+  target.innerHTML=section("Groupes hors classe","Compose des groupes avec des élèves de plusieurs classes et leurs profs, pour le planning et les appels. Les groupes Pronote s’importent depuis « Importer ».",
+    button("Créer un groupe","plus",'id="new-group"',"primary"))+`<section class="panel table-panel" id="groups-panel">
+    ${canEdit?bulkBar([["activer","Activer","check"],["archiver","Archiver","ban"],["supprimer","Supprimer","trash","danger"]]):""}
+    ${rows.length?table([...(canEdit?[selectHead()]:[]),"Groupe","Élèves actifs","Profs et personnels","État",""],rows.map(row=>`<tr>${canEdit?selectCell(row.id,row.name):""}<td><strong>${e(row.name)}</strong></td><td>${row.total}</td>
+    <td class="multiline">${row.staff_names?e(row.staff_names):'<span class="subtle">—</span>'}</td>
     <td>${row.active?pill("Actif","green"):pill("Archivé")}</td><td>${button("Modifier","edit",`data-group="${e(row.id)}"`,"secondary tiny")}</td></tr>`)):empty("Aucun groupe hors classe.")}</section>`;
+  const refresh=()=>renderGroups(target,{section,dialogForm,toast,canEdit});
+  if(canEdit) bindSelection($("#groups-panel",target),(action,ids)=>{
+    const n=ids.length, many=n>1, body={target:"groupes",action,ids};
+    if(action==="supprimer") runBulk({dialogForm},{title:"Supprimer les groupes",action:"Mettre à la corbeille",body,refresh,
+      text:`${n} groupe${many?"s":""} ${many?"vont":"va"} dans la corbeille, restaurable${many?"s":""} pendant 30 jours. Les fiches des élèves ne sont pas touchées.`});
+    else gestion("lot","POST",body).then(result=>{toast(result.message);return refresh();}).catch(error=>toast(error.message,"error"));
+  },["groupe","groupes"]).sync();
   async function edit(group) {
-    const current=group?(await gestion("groupes/"+group.id)).rows:[];
-    const selected=new Map(current.map(row=>[row.id,row]));
+    const detail=group?await gestion("groupes/"+group.id):{rows:[],staff:[]};
+    const selected=new Map(detail.rows.map(row=>[row.id,row]));
+    const adults=new Map((detail.staff??[]).map(row=>[row.id,row]));
     dialogForm(group?"Modifier le groupe":"Créer un groupe",`
       <label class="field"><span>Nom du groupe</span><input name="name" maxlength="65" required placeholder="Ex. Club lecture" value="${e(group?.name)}"></label>
       <label class="check-line"><input type="checkbox" name="active" ${group?.active===0?"":"checked"}> Groupe actif dans le planning et les appels</label>
+      <fieldset class="settings-options"><legend>Profs et personnels du groupe</legend>
+        <p class="hint">Proposés en premier comme accompagnateurs quand le groupe vient au CDI.</p>
+        <input class="input" type="search" id="group-adult-lookup" placeholder="Rechercher un prof ou un personnel" autocomplete="off" aria-label="Rechercher un prof ou un personnel">
+        <div id="group-adult-matches"></div><div class="group-roster" id="group-adults"></div></fieldset>
       <label class="field"><span>Rechercher un élève à ajouter</span><input type="search" id="group-lookup" placeholder="Nom ou prénom" autocomplete="off"></label>
       <div id="group-matches"></div><div><strong id="group-size"></strong><div class="group-roster" id="selected-members"></div></div>`,
-      "Enregistrer",form=>gestion("groupes"+(group?"/"+group.id:""),group?"PATCH":"POST",{name:form.elements.name.value,active:form.elements.active.checked,student_ids:[...selected.keys()]}),
-      {refresh:()=>renderGroups(target,{section,dialogForm,toast}),success:"Groupe enregistré.",ready:form=>{
+      "Enregistrer",form=>gestion("groupes"+(group?"/"+group.id:""),group?"PATCH":"POST",{name:form.elements.name.value,active:form.elements.active.checked,
+        student_ids:[...selected.keys()],staff_ids:[...adults.keys()]}),
+      {refresh,success:"Groupe enregistré.",ready:form=>{
         const query=$("#group-lookup",form), results=$("#group-matches",form), roster=$("#selected-members",form);
-        let found=[],seq=0,delay;
+        const adultQuery=$("#group-adult-lookup",form), adultResults=$("#group-adult-matches",form), adultList=$("#group-adults",form);
+        let found=[],seq=0,delay,everyone=null;
+        const plain=value=>String(value??"").normalize("NFD").replace(/\p{M}/gu,"").toLowerCase();
+        function paintAdults() {
+          adultList.innerHTML=adults.size?[...adults.values()].map(row=>`<div class="group-person"><span>${fullName(row)}${row.role?` <small class="subtle">· ${e(row.role)}</small>`:""}${row.active===0?" · fiche retirée":""}</span>
+            ${button("Retirer","close",`data-adult-remove="${e(row.id)}"`,"quiet tiny")}</div>`).join(""):'<p class="hint">Aucun prof ni personnel rattaché.</p>';
+          const q=plain(adultQuery.value).trim();
+          adultResults.innerHTML=q.length<2||!everyone?"":everyone.filter(row=>!adults.has(row.id)&&plain(`${row.first_name} ${row.last_name} ${row.role}`).includes(q)).slice(0,8)
+            .map(row=>`<div class="group-person"><span>${fullName(row)} ${pill(row.kind==="prof"?"Prof":"Personnel")}${row.role?` <small class="subtle">${e(row.role)}</small>`:""}</span>
+            ${button("Ajouter","plus",`data-adult-add="${e(row.id)}"`,"secondary tiny")}</div>`).join("")||(q.length>=2&&everyone?empty("Aucun adulte trouvé."):"");
+        }
+        adultQuery.addEventListener("input",async()=>{
+          if(!everyone) { try { everyone=(await gestion("personnels/accompagnateurs")).rows; } catch(error) { adultResults.innerHTML=notice(error.message,"error"); return; } }
+          paintAdults();
+        });
+        adultResults.addEventListener("click",event=>{ const id=event.target.closest("[data-adult-add]")?.dataset.adultAdd; const row=everyone?.find(entry=>entry.id===id);
+          if(row){adults.set(id,row);adultQuery.value="";paintAdults();adultQuery.focus();} });
+        adultList.addEventListener("click",event=>{ const id=event.target.closest("[data-adult-remove]")?.dataset.adultRemove; if(id){adults.delete(id);paintAdults();} });
         function paint() {
           $("#group-size",form).textContent=plural(selected.size,"élève dans le groupe","élèves dans le groupe");
           roster.innerHTML=selected.size?[...selected.values()].map(row=>`<div class="group-person"><span>${fullName(row)} ${pill(row.class_name)}${row.active===0?" · fiche retirée":""}</span>
@@ -222,7 +255,7 @@ export async function renderGroups(target,{section,dialogForm,toast}) {
           const id=event.target.closest("[data-member-remove]")?.dataset.memberRemove;
           if(id){selected.delete(id);paint();}
         });
-        paint();
+        paint(); paintAdults();
       }});
   }
   $("#new-group",target).addEventListener("click",()=>edit().catch(error=>toast(error.message,"error")));

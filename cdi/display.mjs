@@ -11,6 +11,8 @@ export const DISPLAY_DEFAULTS = {
   show_places:true, show_planning:true, scan_animation:true, confirm_seconds:4,
   announcements:[], rules:["Travail calme et respect de chacun", "Ni nourriture ni boisson", "Téléphone rangé"],
   idle_enabled:true, idle_delay:60, theme:"clair", color:"bleu", dark_from:17, dark_to:8,
+  // Écran tactile (v1.21) : désactivé par défaut, la borne se pilote à la douchette et au clavier.
+  touch:false,
 };
 const text = (value, limit) => typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, limit) : "";
 
@@ -18,7 +20,7 @@ const text = (value, limit) => typeof value === "string" ? value.trim().replace(
 export function checkDisplay(data, fail) {
   if (!data || typeof data !== "object" || Array.isArray(data)) fail(400, "Les réglages d’affichage sont incomplets.");
   const out = { ...DISPLAY_DEFAULTS };
-  for (const key of ["show_places", "show_planning", "scan_animation", "idle_enabled"]) {
+  for (const key of ["show_places", "show_planning", "scan_animation", "idle_enabled", "touch"]) {
     if (data[key] !== undefined && typeof data[key] !== "boolean") fail(400, "Les réglages d’affichage sont incomplets.");
     if (data[key] !== undefined) out[key] = data[key];
   }

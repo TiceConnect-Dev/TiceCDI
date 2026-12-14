@@ -1,5 +1,17 @@
 # Journal des versions
 
+## v1.21.0 · Import unifié, groupes Pronote, corbeille et planches d’étiquettes
+
+- **Import unifié** (Élèves et classes → Importer) : un seul assistant pour les élèves, les profs et les personnels. Le type de fichier est reconnu (Pronote, SIECLE, STS-Web, services Pronote, tableur) et peut être corrigé ; chaque import se vérifie avant d’être appliqué.
+- **Groupes Pronote** : l’export des élèves avec la colonne **Groupes** crée les groupes et les compose (choix des groupes à importer). Les élèves sans classe ou sortis de l’établissement sont ignorés ; seuls nom, prénom, classe, groupes et identifiant quittent le navigateur. Option **Retirer de la borne les élèves absents du fichier**.
+- **Profs des groupes** : un groupe a désormais ses profs et personnels, proposés en premier comme accompagnateurs. L’export Pronote des **services** les rattache automatiquement, complète disciplines et classes, et retrouve une fiche existante quel que soit l’ordre nom-prénom (migration `0018_trash_imports.sql`).
+- **Journal des imports** avec **annulation du dernier import** pendant 30 jours : fiches et groupes créés mis à la corbeille, fiches et groupes modifiés rétablis.
+- **Sélection multiple** dans les listes Élèves, Profs et personnels, Classes et Groupes (Maj + clic pour une plage) : changer de classe, retirer, réactiver, archiver, supprimer en une fois.
+- **Corbeille** : les fiches et groupes supprimés restent restaurables **30 jours**, puis sont supprimés comme un effacement (passages conservés en compteurs anonymes, sauvegardes intactes).
+- **Codes-barres** : planches d’étiquettes autocollantes en **PDF à l’échelle exacte** — Avery L7159, L7160, L7161, L7162, L7163, L7165, L7173, L7651, 3474, cartes 85 × 54 mm, feuille à découper ou gabarit personnalisé —, choix des personnes, exemplaires, **case de départ** pour une planche entamée, contenu réglable et correction du décalage de l’imprimante.
+- **Borne sans écran tactile** (nouveau réglage **Écran tactile**, décoché par défaut) : plus de pavé numérique ni de « touche l’écran » ; choix du nom aux flèches et à Entrée (entrée ou sortie), Échap pour effacer, touche + pour la deuxième heure, une touche ferme la confirmation.
+- Les sauvegardes contiennent les profs des groupes ; les sauvegardes plus anciennes restent restaurables. Édition PHP : un code de carte illisible est signalé comme dans l’édition Docker, même CDI fermé.
+
 ## v1.20.2 · Analyse détaillée dans le rapport PDF
 
 - Le **rapport PDF** des statistiques contient deux pages d’**analyse détaillée**, avec les filtres choisis à l’écran au moment de l’export (public, prof, heures…) : chiffres clés (passages, durée moyenne et médiane, heures cumulées, part restée plus d’une heure, sorties avant l’échéance), public, temps passé au CDI, durée moyenne par public, arrivées et durée moyenne par heure, profs qui amènent des classes, disciplines, niveaux, classes, fonctions des personnels et motifs.

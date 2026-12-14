@@ -83,14 +83,15 @@ function addPresence(Store $db, string $student, int $clock, int $expires, strin
 
 function kioskCheckIn(Store $db, array $data, int $clock): array
 {
+    // Code illisible : même réponse que l’édition Node, que le CDI soit ouvert ou non.
+    $code = strtoupper(clean($data['code'] ?? null));
+    if (!preg_match('/^CDI[0-9A-F]{10}$/D', $code)) {
+        fail(400, 'Scanne ou saisis le code de ta carte CDI.');
+    }
     $settings = kioskSettings($db);
     $reason = closure($db, $clock, $settings);
     if ($reason !== '') {
         fail(409, $reason);
-    }
-    $code = strtoupper(clean($data['code'] ?? null));
-    if (!preg_match('/^CDI[0-9A-F]{10}$/D', $code)) {
-        fail(400, 'Scanne ou saisis le code de ta carte CDI.');
     }
     $person = $db->one("SELECT s.id,s.first_name,s.last_name,c.name AS class_name,s.class_id LIKE 'personnes-%' AS adult " . PEOPLE_JOIN . ' WHERE s.active=1 AND s.code=?', $code);
     if (!$person) {

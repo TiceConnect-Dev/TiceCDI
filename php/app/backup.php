@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 const BACKUP_TABLES = [
-    'classes', 'students', 'staff_profiles', 'staff_classes', 'school_groups', 'group_members', 'planning', 'attendance', 'attendance_members',
+    'classes', 'students', 'staff_profiles', 'staff_classes', 'school_groups', 'group_members', 'group_staff', 'planning', 'attendance', 'attendance_members',
     'attendance_staff', 'visits', 'exclusions', 'kiosk_settings', 'opening_hours', 'school_year', 'school_year_members', 'audit_log',
 ];
 
@@ -138,7 +138,8 @@ function backupResource(Store $db, array $me, string $path, string $method, int 
     }
     // Antérieures à la v1.20 : ni profs ni personnels (classes réservées ajoutées, tables vides).
     if (is_array($backup['tables'] ?? null)) {
-        foreach (['staff_profiles', 'staff_classes', 'attendance_staff'] as $name) {
+        // Antérieures à la v1.21 : pas de profs ni de personnels rattachés aux groupes.
+        foreach (['staff_profiles', 'staff_classes', 'attendance_staff', 'group_staff'] as $name) {
             $backup['tables'][$name] ??= [];
         }
         if (is_array($backup['tables']['classes'] ?? null)) {
@@ -202,6 +203,9 @@ function backupResource(Store $db, array $me, string $path, string $method, int 
     }
     $db->run("UPDATE audit_log SET target='Présence',before_json=NULL,after_json=NULL WHERE area='presences'");
     $db->run("UPDATE audit_log SET target='Fiche d’appel',before_json=NULL,after_json=NULL WHERE area='seances' AND action='Correction d’un appel'");
+    // La corbeille et l’état avant import désignent des fiches de la base remplacée : ils ne s’appliquent plus.
+    $db->run('DELETE FROM trash_items');
+    $db->run('UPDATE import_log SET undo=NULL');
     applyRecovery($db,$privacy,$clock);
     audit($db, $me, 'sauvegarde', 'Restauration d’une sauvegarde', 'Données du CDI', null, [
         'sauvegarde_du' => $date, 'élèves' => $counts['students'], 'présences' => $counts['visits'], 'créneaux' => $counts['planning'],

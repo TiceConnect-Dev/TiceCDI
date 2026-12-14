@@ -3,12 +3,15 @@ import { renderBackup, renderGroups, renderJournal, renderSessions, renderYears,
 import { renderPlanning, renderScreen } from "./schedule.js";
 import { openingForm, renderStatistics } from "./attendance.js";
 import { siecleRows, BORNE_PALETTES, BORNE_CAMPAIGNS, borneColor, borneSymbol } from "./shared.js";
-import { routePath, urlFor, brand, api, cardCode, loader, csvRows, day, e, fullName, icon, notice, renderBarcode, time, today, themeButton } from "./shared.js";
+import { routePath, urlFor, brand, api, cardCode, loader, csvRows, day, e, fullName, icon, notice, time, today, themeButton } from "./shared.js";
 import { renderReset } from "./reset.js";
 import { editReason, manualArrival, renderLive, startNotifications } from "./live.js";
 import { renderConnection, renderDevices, renderSecurity, securityAlerts } from "./account.js";
 import { qrSvg } from "./qr.js";
 import { renderStaff } from "./staff.js";
+import { bindSelection, bulkBar, renderTrash, runBulk, selectCell, selectHead } from "./bulk.js";
+import { renderImport } from "./imports.js";
+import { renderLabels } from "./labels.js";
 
 const app = document.querySelector("#app");
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -33,7 +36,7 @@ function header(area = "home", canActivate = false) {
 
 const footer = '<footer class="footer"><div class="wrap footer-inner"><b>TiceCDI</b><span>Une application de TiceConnect</span></div></footer>';
 function kiosk() {
-  // Borne élèves : page plein écran, sobre, tactile, sans liens vers l’espace du personnel.
+  // Borne élèves : page plein écran, sobre, sans liens vers l’espace du personnel. Écran tactile facultatif (réglage « touch »).
   app.innerHTML=`<div class="borne" id="main">
     <div class="borne-banner" id="borne-campaign" role="note" hidden></div>
     <header class="borne-top">
@@ -75,7 +78,9 @@ function kiosk() {
   const clockFormat=new Intl.DateTimeFormat("fr-FR",{hour:"2-digit",minute:"2-digit",timeZone:"Europe/Paris"});
   const dateFormat=new Intl.DateTimeFormat("fr-FR",{weekday:"long",day:"numeric",month:"long",timeZone:"Europe/Paris"});
   const hourFormat=new Intl.DateTimeFormat("fr-FR",{hour:"numeric",hourCycle:"h23",timeZone:"Europe/Paris"});
-  let display={show_places:true,show_planning:true,scan_animation:true,confirm_seconds:4,announcements:[],rules:[],idle_enabled:true,idle_delay:60,theme:"clair",color:"bleu",dark_from:17,dark_to:8};
+  let display={show_places:true,show_planning:true,scan_animation:true,confirm_seconds:4,announcements:[],rules:[],idle_enabled:true,idle_delay:60,theme:"clair",color:"bleu",dark_from:17,dark_to:8,touch:false};
+  // Sans écran tactile : pas de pavé ni de « touche l’écran », choix du nom aux flèches et à Entrée, deuxième heure avec la touche +.
+  const touch=()=>Boolean(display.touch);
   let state={activated:false,open:false,places:null,capacity:null,occupied:0,today:null};
   const tick=()=>{
     const now=new Date();
@@ -123,8 +128,16 @@ function kiosk() {
   });
   // Début d’un code de carte (y compris tapé par une douchette en QWERTY sur un poste AZERTY).
   const isCode=(value)=>/^\s*(\]c0)?cdi/i.test(value) || Boolean(cardCode(value));
-  let nameSearchEnabled=true, searchTimer, searchVersion=0, clearTimer, rows=[];
-  function clearSearch() { rows=[]; results.replaceChildren(); input.value=""; syncMode(); }
+  let nameSearchEnabled=true, searchTimer, searchVersion=0, clearTimer, rows=[], picked=0;
+  function clearSearch() { rows=[]; picked=0; results.replaceChildren(); input.value=""; syncMode(); }
+  // Élève choisi au clavier (borne sans tactile) : surligné, Entrée enregistre l’entrée ou la sortie.
+  function pick(index) {
+    const items=[...results.querySelectorAll(".borne-result")];
+    if(!items.length) return;
+    picked=(index+items.length)%items.length;
+    items.forEach((item,i)=>{ item.classList.toggle("is-picked",i===picked); item.setAttribute("aria-selected",String(i===picked)); });
+    items[picked].scrollIntoView({block:"nearest"});
+  }
   function syncMode() {
     const value=input.value.trim();
     const code=!nameSearchEnabled || !value || isCode(value);
@@ -155,16 +168,25 @@ function kiosk() {
       try {
         const result=await api("/borne/recherche","POST",{q:query});
         if(version!==searchVersion || input.value.trim()!==query) return;
-        rows=result.rows;
+        rows=result.rows; picked=0;
         results.innerHTML=rows.length
           ? (result.fuzzy?`<p class="borne-hint">Aucun nom exact. Est-ce l’un de ces élèves ?</p>`:"")
-            +rows.map(row=>`<div class="borne-result" role="listitem">
+            +rows.map(row=>`<div class="borne-result" role="${touch()?"listitem":"option"}">
               <button type="button" class="borne-result-in" data-ref="${e(row.ref)}" data-name="${e(row.label)}" data-direction="entree"><span class="borne-avatar" aria-hidden="true">${e(row.label.charAt(0))}</span><span class="borne-who"><strong>${e(row.label)}</strong><small>${e(row.class_name)}</small></span><em>${icon("login")} Entrer</em></button>
               <button type="button" class="borne-result-out" data-ref="${e(row.ref)}" data-name="${e(row.label)}" data-direction="sortie" aria-label="Sortie de ${e(row.label)}">${icon("logout")}<span>Sortir</span></button></div>`).join("")
             +(result.more?`<p class="borne-hint">D’autres élèves correspondent : ajoute ton nom ou ta classe.</p>`:"")
+            +(touch()?"":`<p class="borne-keys"><kbd>↑</kbd><kbd>↓</kbd> choisir · <kbd>Entrée</kbd> entrer ou sortir · <kbd>Échap</kbd> effacer</p>`)
           : `<p class="borne-hint">Aucun élève trouvé. Vérifie l’orthographe ou adresse-toi au personnel.</p>`;
+        if(rows.length && !touch()) pick(0);
       } catch(error) { results.innerHTML=`<p class="borne-hint">${e(error.message)}</p>`; }
     },180);
+  });
+  input.addEventListener("keydown",event=>{
+    if(touch()) return;
+    if(event.key==="ArrowDown"||event.key==="ArrowUp") { if(rows.length) { event.preventDefault(); pick(picked+(event.key==="ArrowDown"?1:-1)); } }
+    else if(event.key==="Escape") { event.preventDefault(); clearSearch(); }
+    // Touche + : rester jusqu’à la deuxième heure (case affichée seulement si elle est autorisée).
+    else if(event.key==="+" && !$("#second-hour").hidden) { event.preventDefault(); two.checked=!two.checked; show(two.checked?"Deuxième heure choisie.":"Deuxième heure retirée.","info"); }
   });
   results.addEventListener("click",event=>{
     const choice=event.target.closest("[data-ref]");
@@ -189,6 +211,8 @@ function kiosk() {
     confirmTimer=setTimeout(()=>{box.hidden=true;},(tone==="error"?Math.max(display.confirm_seconds,4):display.confirm_seconds)*1000);
   }
   $("#borne-confirm").addEventListener("pointerdown",()=>{ clearTimeout(confirmTimer); $("#borne-confirm").hidden=true; input.focus({preventScroll:true}); });
+  // Sans tactile : une touche ferme la confirmation (la saisie continue dans le champ).
+  addEventListener("keydown",()=>{ if(!touch() && !$("#borne-confirm").hidden) { clearTimeout(confirmTimer); $("#borne-confirm").hidden=true; } });
 
   // Annonces : défilement toutes les 8 secondes, une couleur par annonce.
   let newsIndex=0, newsKey="";
@@ -260,7 +284,7 @@ function kiosk() {
       <p class="borne-idle-state" id="idle-state"></p><p class="borne-idle-reason" id="idle-reason" hidden></p>
       <div class="borne-news" id="idle-news" hidden></div>
       <ul class="borne-rules" id="idle-rules"></ul>
-      <p class="borne-idle-hint">${icon("scan")} Touche l’écran ou scanne ta carte</p></div>`;
+      <p class="borne-idle-hint">${icon("scan")} ${touch()?"Touche l’écran ou scanne ta carte":"Scanne ta carte ou appuie sur une touche"}</p></div>`;
     applyTheme(); updateIdle();
   }
   // Mise à jour sans reconstruire l’écran : seuls les textes qui changent sont remplacés.
@@ -294,6 +318,14 @@ function kiosk() {
       const wasHidden=form.hidden;
       const before=JSON.stringify(display);
       if(settings.display) display=settings.display;
+      // Mode tactile ou clavier : pavé numérique, textes d’aide et choix du nom.
+      root.classList.toggle("borne-notouch",!touch());
+      $(".borne-keypad",activation).hidden=!touch();
+      if(root.dataset.touch!==String(touch())) {
+        root.dataset.touch=String(touch());
+        $(".borne-activate-help",activation).innerHTML=`Un membre du personnel génère ce code dans <b>Espace personnel → Postes de borne → Code d’activation</b>${touch()?"":", puis le tape au clavier ou à la douchette, suivi de Entrée"}.`;
+        $("#second-hour span:last-child").textContent=touch()?"Rester jusqu’à la deuxième heure":"Rester jusqu’à la deuxième heure (touche +)";
+      }
       const wasClosed=state.activated && !state.open;
       state={activated:Boolean(settings.activated),open:Boolean(settings.open),reason:settings.reason??"",places:settings.places,capacity:settings.capacity,occupied:settings.occupied??0,today:settings.today??null};
       const isClosed=state.activated && !state.open;
@@ -305,11 +337,14 @@ function kiosk() {
       if(settings.activated) activation.reset();
       closed=!settings.open;
       $("#second-hour").hidden=!settings.open || !settings.second_hour;
-      if(nameSearchEnabled!==Boolean(settings.name_search)) {
+      const helpMode=`${settings.name_search}|${touch()}`;
+      if(nameSearchEnabled!==Boolean(settings.name_search) || root.dataset.help!==helpMode) {
+        root.dataset.help=helpMode;
         nameSearchEnabled=Boolean(settings.name_search);
         $("#entry-label").textContent=nameSearchEnabled?"Carte CDI, nom ou prénom":"Carte CDI";
         input.placeholder=nameSearchEnabled?"Ex. Lina, Martin ou Lina 2nde 3":"Scanne ta carte";
-        $("#borne-help").textContent=nameSearchEnabled?"Scanne ta carte, ou tape ton nom puis sélectionne-le dans la liste.":"Scanne ta carte CDI pour entrer ou sortir.";
+        $("#borne-help").textContent=!nameSearchEnabled?"Scanne ta carte CDI pour entrer ou sortir."
+          :touch()?"Scanne ta carte, ou tape ton nom puis sélectionne-le dans la liste.":"Scanne ta carte, ou tape ton nom puis valide avec Entrée.";
         syncMode();
       }
       if($("#second-hour").hidden) two.checked=false;
@@ -362,9 +397,11 @@ function kiosk() {
     event.preventDefault();
     const value=input.value.trim();
     if(nameSearchEnabled && value && !isCode(value)) {
-      // Touche Entrée dans la recherche : un seul résultat suffit à entrer.
-      if(rows.length===1) checkIn("entree",{ref:rows[0].ref,two_hours:two.checked},rows[0].label);
-      else show(rows.length?"Touche ton nom dans la liste.":"Tape ton nom puis touche-le dans la liste.","info");
+      // Sans tactile : Entrée valide l’élève surligné (entrée, ou sortie s’il est déjà présent).
+      if(!touch() && rows.length) { const row=rows[picked]??rows[0]; checkIn("auto",{ref:row.ref,two_hours:two.checked},row.label); }
+      // Tactile : un seul résultat suffit à entrer.
+      else if(rows.length===1) checkIn("entree",{ref:rows[0].ref,two_hours:two.checked},rows[0].label);
+      else show(rows.length?"Touche ton nom dans la liste.":touch()?"Tape ton nom puis touche-le dans la liste.":"Tape ton nom puis valide avec Entrée.","info");
       return;
     }
     if(!value) return;
@@ -525,9 +562,10 @@ const tabs = [
   ["personnels", "Profs et personnels", "users", ["eleves","eleves_voir"], "eleves", "Profs et personnels"],
   ["classes", "Classes", "grid", ["classes","classes_voir"], "eleves"],
   ["groupes", "Groupes hors classe", "users", ["groupes","groupes_voir"], "eleves", "Groupes"],
-  ["import", "Importer des élèves", "upload", ["import"], "eleves", "Importer"],
+  ["import", "Importer", "upload", ["import"], "eleves", "Importer"],
   ["badges", "Codes-barres", "scan", ["badges"], "eleves"],
   ["dossiers", "Dossiers individuels", "users", ["dossiers_voir","donnees"], "eleves", "Dossiers"],
+  ["corbeille", "Corbeille", "trash", ["eleves","groupes"], "eleves"],
   ["borne-poste", "Activation de la borne", "scan", ["borne"], "borne", "Postes de borne"],
   ["reglages", "Réglages de la borne", "settings", ["reglages","reglages_voir"], "borne", "Réglages et horaires"],
   ["comptes", "Comptes et droits", "lock", ["comptes","comptes_voir"], "admin", "Comptes"],
@@ -685,19 +723,35 @@ async function render() {
     refreshTimer = setInterval(refreshPresence, 10_000);
   } else if (view === "eleves") {
     $("#main").innerHTML = section("Élèves", "Consultez les fiches élèves et modifiez leur affectation.", can("eleves") ? button("Ajouter un élève", "plus", 'data-action="student-new"', "primary") : readOnlyPill())
-      + '<section class="panel table-panel"><div class="table-top"><h2>Annuaire des élèves</h2>' + filter() + '</div><div id="roster"></div></section>';
+      + '<section class="panel table-panel" id="students-panel"><div class="table-top"><h2>Annuaire des élèves</h2>' + filter() + '</div><div id="bulk-slot"></div><div id="roster"></div></section>';
+    // Sélection multiple : changer de classe, retirer, réactiver ou mettre à la corbeille plusieurs fiches.
+    studentSelection = can("eleves") ? bindSelection($("#students-panel"), studentBulk, ["élève", "élèves"]) : null;
     bindFilters(fetchStudents);
     await fetchStudents();
   } else if (view === "personnels") {
     await renderStaff($("#main"), { section, can, confirmDialog, toast, dialogForm, readOnlyPill });
   } else if (view === "classes") {
-    $("#main").innerHTML = section("Classes", "Créez les classes et retrouvez les effectifs associés.", can("classes") ? button("Créer une classe", "plus", 'data-action="class-new"', "primary") : readOnlyPill())
-      + `<section class="panel table-panel"><div class="table-top"><h2>Classes enregistrées</h2>${pill(classes.length + " classe" + (classes.length !== 1 ? "s" : ""))}</div>`
-      + (classes.length ? table(["Classe", "Élèves", ...(can("classes") ? ["Actions"] : [])], classes.map((row) =>
-          `<tr><td><strong>${e(row.name)}</strong></td><td>${row.total}</td>${can("classes") ? `<td><div class="button-row">${rowAction("Modifier","edit","class-edit",row.id)}${rowAction("Supprimer","trash","class-delete",row.id,"danger tiny")}</div></td>` : ""}</tr>`))
+    const manage = can("classes");
+    $("#main").innerHTML = section("Classes", "Créez les classes et retrouvez les effectifs associés.", manage ? button("Créer une classe", "plus", 'data-action="class-new"', "primary") : readOnlyPill())
+      + `<section class="panel table-panel" id="classes-panel"><div class="table-top"><h2>Classes enregistrées</h2>${pill(classes.length + " classe" + (classes.length !== 1 ? "s" : ""))}</div>`
+      + (manage ? bulkBar([["supprimer", "Supprimer", "trash", "danger"]]) : "")
+      + (classes.length ? table([...(manage ? [selectHead()] : []), "Classe", "Élèves", ...(manage ? ["Actions"] : [])], classes.map((row) =>
+          `<tr>${manage ? selectCell(row.id, row.name) : ""}<td><strong>${e(row.name)}</strong></td><td>${row.total}</td>${manage ? `<td><div class="button-row">${rowAction("Modifier","edit","class-edit",row.id)}${rowAction("Supprimer","trash","class-delete",row.id,"danger tiny")}</div></td>` : ""}</tr>`))
         : empty("Aucune classe", "Créez une classe ou importez un fichier élèves.", "grid")) + "</section>";
+    if (manage) bindSelection($("#classes-panel"), (action, ids) => {
+      const chosen = classes.filter((row) => ids.includes(row.id)), pupils = chosen.reduce((total, row) => total + row.total, 0);
+      const others = classes.filter((row) => !ids.includes(row.id));
+      runBulk({ dialogForm }, { title:"Supprimer les classes", action:"Supprimer",
+        text:`${chosen.length} classe${chosen.length > 1 ? "s" : ""} : ${chosen.map((row) => row.name).join(", ")}.`,
+        extra:pupils ? `<label class="field"><span>Déplacer leurs ${pupils} élève${pupils > 1 ? "s" : ""} vers</span><select name="move_to" required><option value="">Choisir une classe</option>
+          ${others.map((row) => `<option value="${e(row.id)}">${e(row.name)}</option>`).join("")}</select><small>Les fiches retirées suivent aussi. Les créneaux du planning de ces classes perdent leur classe.</small></label>`
+          : `<p class="subtle">Aucun élève actif. Les éventuelles fiches retirées seront rangées dans la classe « Anciens élèves ».</p>`,
+        body:{ target:"classes", action, ids }, refresh:render });
+    }, ["classe", "classes"])?.sync();
   } else if (view === "import") {
-    renderImport();
+    await renderImport($("#main"), { section, toast, confirmDialog });
+  } else if (view === "corbeille") {
+    await renderTrash($("#main"), { section, toast, confirmDialog, dialogForm });
   } else if (view === "planning") {
     const noticeSettings=await api("/notice");
     await renderPlanning($("#main"),{section,dialogForm,confirmDialog,toast,showScreenLink:noticeSettings.public_planning, canExport:can("export_planning"), readOnly:!can("planning"),
@@ -706,7 +760,7 @@ async function render() {
     await renderSessions($("#main"),{section,dialogForm,toast,canExport:can("export_appel"),canEdit:can("arrivees")});
     if (!can("arrivees")) lockPage($("#main"), "#new-call,#keep-at-cdi,#finish-call", ".call-status");
   } else if (view === "groupes") {
-    await renderGroups($("#main"),{section,dialogForm,toast});
+    await renderGroups($("#main"),{section,dialogForm,toast,canEdit:can("groupes")});
     if (!can("groupes")) lockPage($("#main"), "#new-group,[data-group]");
   } else if (view === "securite") {
     await renderSecurity($("#main"),{section,toast,me});
@@ -733,10 +787,7 @@ async function render() {
     await openingForm($("#main"),toast);
     if (!can("reglages")) lockPage($("#main"), "form [type=submit],[data-hours],.opening-form button", "form input,form select,form textarea");
   } else if (view === "badges") {
-    $("#main").innerHTML = section("Codes-barres", "Imprimez les cartes CDI à distribuer aux élèves.", button("Imprimer la planche", "print", 'data-action="print" disabled', "primary"))
-      + `<section class="panel badge-panel"><div class="table-top"><h2>Planche de cartes CDI</h2>${filter("class")}</div><p class="hint">Format A4 · 3 cartes par ligne à l’impression</p><div id="roster"></div></section>`;
-    bindFilters(fetchBadges);
-    await fetchBadges();
+    await renderLabels($("#main"), { section, toast, classes });
   } else if (view === "exclusions") {
     const list = await gestion("exclusions");
     records = list.rows;
@@ -814,6 +865,7 @@ function renderPresence() {
     ${actions ? `<td><div class="button-row">${can("sorties") ? rowAction("Prolonger","clock","visit-extend",row.id) + rowAction("Sortie","logout","visit-close",row.id) : ""}${can("exclusions") ? rowAction("Exclure","ban","exclude-visit",row.id,"danger tiny") : ""}</div></td>` : ""}</tr>`))
     : empty(records.length ? "Aucun résultat" : "Aucun élève présent", records.length ? "Modifiez la recherche ou le filtre de classe." : "Les élèves apparaissent ici dès leur passage à la borne.");
 }
+let studentSelection = null;
 async function fetchStudents() {
   const version = ++rosterVersion;
   const result = await gestion("eleves/recherche","POST",activeFilters);
@@ -821,24 +873,28 @@ async function fetchStudents() {
   records = result.rows;
   // Les codes CDI ne sont pas renvoyés par l’annuaire : ils restent réservés à la planche des codes-barres.
   const editable = can("eleves");
-  $("#roster").innerHTML = records.length ? table(["Élève","Classe",...(editable ? ["Actions"] : [])], records.map((row) =>
-    `<tr><td>${identity(row)}</td><td>${pill(row.class_name,"gray")}</td>
-    ${editable ? `<td><div class="button-row">${rowAction("Modifier","edit","student-edit",row.id)}${activeFilters.archived ? rowAction("Réactiver","check","student-restore",row.id) : rowAction("Retirer","trash","student-delete",row.id,"danger tiny")}</div></td>` : ""}</tr>`))
+  if (editable) $("#bulk-slot").innerHTML = bulkBar(activeFilters.archived
+    ? [["reactiver", "Réactiver", "check"], ["supprimer", "Supprimer", "trash", "danger"]]
+    : [["classe", "Changer de classe", "grid"], ["retirer", "Retirer de la borne", "ban"], ["supprimer", "Supprimer", "trash", "danger"]]);
+  $("#roster").innerHTML = records.length ? table([...(editable ? [selectHead()] : []),"Élève","Classe",...(editable ? ["Actions"] : [])], records.map((row) =>
+    `<tr>${editable ? selectCell(row.id, row.first_name + " " + row.last_name) : ""}<td>${identity(row)}</td><td>${pill(row.class_name,"gray")}</td>
+    ${editable ? `<td><div class="button-row">${rowAction("Modifier","edit","student-edit",row.id)}${activeFilters.archived ? rowAction("Réactiver","check","student-restore",row.id) : rowAction("Retirer","ban","student-delete",row.id,"danger tiny")}</div></td>` : ""}</tr>`))
     : empty("Aucun élève trouvé","Ajoutez un élève ou modifiez les filtres.", "user");
+  studentSelection?.sync();
 }
-async function fetchBadges() {
-  const version = ++rosterVersion;
-  const print = $('[data-action="print"]');
-  print.disabled = true;
-  const result = await gestion("eleves?" + new URLSearchParams({ badges:"1", class:activeFilters.class }));
-  if (version !== rosterVersion) return;
-  records = result.rows;
-  print.disabled = !records.length;
-  $("#roster").innerHTML = records.length ? `<div class="badge-grid">${records.map((row) =>
-    `<article class="badge"><b>${fullName(row)}</b><small>${e(row.class_name)} · Carte CDI</small>${renderBarcode(row.code)}<code>${e(row.code)}</code></article>`).join("")}</div>`
-    : empty("Aucune carte à imprimer", "Ajoutez des élèves ou sélectionnez une autre classe.", "scan");
+// Actions groupées sur les élèves cochés.
+function studentBulk(action, ids) {
+  const n = ids.length, s = n > 1 ? "s" : "";
+  const body = { target:"eleves", action, ids };
+  if (action === "classe") runBulk({ dialogForm }, { title:"Changer de classe", action:"Déplacer", danger:false, body, refresh:fetchStudents,
+    text:`${n} élève${s} sélectionné${s}.`, extra:`<label class="field"><span>Nouvelle classe</span><select name="class_id" required><option value="">Choisir une classe</option>${classOptions()}</select></label>` });
+  if (action === "retirer") runBulk({ dialogForm }, { title:"Retirer de la borne", action:"Retirer", body, refresh:fetchStudents,
+    text:`${n} élève${s} ne pourr${n > 1 ? "ont" : "a"} plus pointer à la borne. Les fiches restent dans « Fiches retirées » et peuvent être réactivées.` });
+  if (action === "reactiver") runBulk({ dialogForm }, { title:"Réactiver les fiches", action:"Réactiver", danger:false, body, refresh:fetchStudents,
+    text:`${n} élève${s} pourr${n > 1 ? "ont" : "a"} à nouveau utiliser leur carte CDI.` });
+  if (action === "supprimer") runBulk({ dialogForm }, { title:"Supprimer les élèves", action:"Mettre à la corbeille", body, refresh:fetchStudents,
+    text:`${n} élève${s} ${n > 1 ? "vont" : "va"} dans la corbeille : ${n > 1 ? "ils restent restaurables" : "il reste restaurable"} pendant 30 jours, puis ${n > 1 ? "seront supprimés" : "sera supprimé"} définitivement.` });
 }
-
 // Affichage de la borne : places, annonces colorées, planning du jour, règles, écran de repos, animation et thème.
 const tones = [["info","Information (bleu)"],["succes","Bonne nouvelle (vert)"],["attention","Attention (orange)"],["alerte","Important (rouge)"],["evenement","Événement (violet)"]];
 const announceRow = (item = { text:"", tone:"info" }) => `<div class="announce-row">
@@ -860,6 +916,8 @@ function displayPanel(d) {
           <label class="check-line"><input type="checkbox" name="show_planning" ${d.show_planning?"checked":""}> Planning du jour (ouvert, réservé, fermé)</label>
           <label class="check-line"><input type="checkbox" name="scan_animation" ${d.scan_animation?"checked":""}> Animation pendant la lecture d’une carte</label>
           <label class="field"><span>Durée de la confirmation</span><input type="number" name="confirm_seconds" min="2" max="10" value="${d.confirm_seconds}"><small>En secondes, de 2 à 10.</small></label>
+          <label class="check-line"><input type="checkbox" name="touch" ${d.touch?"checked":""}> Écran tactile</label>
+          <p class="hint">Décoché : pas de pavé numérique ni de « touche l’écran ». La borne se pilote à la douchette et au clavier (flèches et Entrée pour choisir son nom, touche + pour la deuxième heure).</p>
         </fieldset>
         <fieldset class="settings-options"><legend>Écran de repos et thème</legend>
           <label class="check-line"><input type="checkbox" name="idle_enabled" ${d.idle_enabled?"checked":""}> Écran de repos (horloge, état du CDI, annonce, règles)</label>
@@ -902,7 +960,7 @@ function bindDisplayPanel() {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const data = {
-      show_places:form.elements.show_places.checked, show_planning:form.elements.show_planning.checked, scan_animation:form.elements.scan_animation.checked,
+      show_places:form.elements.show_places.checked, show_planning:form.elements.show_planning.checked, scan_animation:form.elements.scan_animation.checked, touch:form.elements.touch.checked,
       confirm_seconds:Number(form.elements.confirm_seconds.value), idle_enabled:form.elements.idle_enabled.checked, idle_delay:Number(form.elements.idle_delay.value),
       theme:form.elements.theme.value, color:form.elements.color.value || "bleu", dark_from:Number(form.elements.dark_from.value), dark_to:Number(form.elements.dark_to.value),
       announcements:[...list.querySelectorAll(".announce-row")].map((row) => ({ text:row.querySelector("input").value, tone:row.querySelector("select").value })).filter((item) => item.text.trim()),
@@ -951,15 +1009,6 @@ async function renderKioskSettings() {
   });
 }
 
-function downloadSample() {
-  const file = new Blob(["\uFEFFNom;Prénom;Classe;Identifiant externe\r\nMartin;Camille;6e A;EXEMPLE-01\r\nBernard;Noé;5e B;EXEMPLE-02\r\n"], { type:"text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(file);
-  const anchor = document.createElement("a");
-  anchor.download = "modele-import-cdi.csv";
-  anchor.href = url;
-  anchor.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
 async function readCsv(file) {
   if (!file) throw new Error("Choisissez un fichier CSV.");
   const xml = /\.xml$/i.test(file.name);
@@ -971,70 +1020,6 @@ async function readCsv(file) {
   // Export SIECLE en XML, analysé dans le navigateur : seuls nom, prénom, division et identifiant sont envoyés.
   return xml || /^\s*<\?xml/.test(source) ? siecleRows(source) : csvRows(source);
 }
-function renderImport() {
-  $("#main").innerHTML = section("Importer des élèves", "Ajoutez un fichier CSV pour créer les fiches, les classes manquantes et les codes CDI.")
-    + `<div class="import-grid">
-    <section class="panel panel-body import-main"><h2>Fichier des élèves</h2>
-      <form class="stack" id="import-form">
-        <label class="file-box">${box("upload")}<strong>Sélectionnez un fichier CSV ou SIECLE (XML)</strong><p class="hint">Jusqu’à 5 000 élèves par fichier</p><input type="file" name="file" accept=".csv,.tsv,.txt,.xml,text/csv,text/tab-separated-values,application/xml,text/xml" required></label>
-        <div id="preview-area" aria-live="polite" hidden></div>
-        <div class="form-actions"><button class="btn primary" type="submit">${icon("search")} Vérifier le fichier</button></div>
-      </form>
-    </section>
-    <aside class="panel panel-body import-aside"><h2>Format attendu</h2><p class="subtle">Colonnes requises</p>
-      <p><code>Nom</code> <code>Prénom</code> <code>Classe</code></p>
-      <p class="subtle"><b>Pronote</b> : exportez la liste des élèves en CSV ; la colonne <code>Élève</code> (NOM Prénom) est reconnue. <b>SIECLE</b> : importez directement <code>ElevesSansAdresses.xml</code> (la division sert de classe) ou un CSV avec <code>Division</code>.</p>
-      <p class="subtle">Avec la colonne facultative <b>Identifiant externe</b>, un nouvel import peut déplacer un élève de classe en conservant son code-barres. Sans cet identifiant, la correspondance utilise le nom, le prénom et la classe.</p>
-      ${button("Télécharger le modèle", "download", 'data-action="sample"')}
-    </aside></div>`;
-  const form = $("#import-form");
-  const target = $("#preview-area");
-  const submit = $("[type=submit]", form);
-  let rows = null;
-  form.elements.file.addEventListener("change", () => {
-    rows = null;
-    target.hidden = true;
-    submit.innerHTML = icon("search") + " Vérifier le fichier";
-  });
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    submit.disabled = true;
-    form.elements.file.disabled = true;
-    target.hidden = false;
-    try {
-      const confirm = Boolean(rows);
-      const input = rows ?? await readCsv(form.elements.file.files[0]);
-      const result = await gestion("import", "POST", { rows:input, preview:!confirm });
-      const plural = (n) => n > 1 ? "s" : "";
-      const details = [
-        `${result.added} ajout${plural(result.added)}`,
-        `${result.updated} mise${plural(result.updated)} à jour`,
-        `${result.classes} nouvelle${plural(result.classes)} classe${plural(result.classes)}`,
-        `${result.skipped} doublon${plural(result.skipped)} ignoré${plural(result.skipped)}`,
-      ].join(" · ");
-      target.innerHTML = notice((confirm ? "Import terminé. " : "Vérification terminée. ") + (input.format ? "Format reconnu : " + input.format + ". " : "") + details, confirm ? "success" : "");
-      if (result.errors.length) {
-        target.innerHTML = notice("Corrigez les lignes signalées, puis sélectionnez à nouveau le fichier.", "error")
-          + `<div class="preview-info"><ol>${result.errors.slice(0,100).map((row) => `<li>Ligne ${row.line} · ${e(row.message)}</li>`).join("")}</ol></div>`;
-      } else if (confirm) {
-        rows = null;
-        form.reset();
-        submit.innerHTML = icon("search") + " Vérifier le fichier";
-      } else {
-        rows = input;
-        submit.innerHTML = icon("check") + " Confirmer l’import";
-      }
-    } catch (error) {
-      rows = null;
-      submit.innerHTML = icon("search") + " Vérifier le fichier";
-      target.innerHTML = notice(error.message, "error");
-    } finally {
-      submit.disabled = false;
-      form.elements.file.disabled = false;
-    }
-  });
-}
-
 function dialogForm(title, fields, submitText, save, options = {}) {
   const dialog = $("#dialog");
   dialog.classList.remove("dialog-wide");
@@ -1273,8 +1258,6 @@ function actionHandler(event) {
   if (action === "manual-arrival" && can("arrivees")) manualArrival({ dialogForm, toast, done:() => fetchPresence() });
   if (action === "class-arrival" && can("arrivees")) startCall(classes,dialogForm,{roster_id:activeFilters.class}).catch(error=>toast(error.message,"error"));
   if (action === "refresh") fetchPresence().catch((error) => toast(error.message, "error"));
-  if (action === "sample") downloadSample();
-  if (action === "print" && can("badges")) gestion("export","POST",{type:"badges"}).then(()=>window.print()).catch(error=>toast(error.message,"error"));
   if (action==="activate-device" && can("borne")) {
     dialogForm("Activer ce poste",`<p>La session du personnel se fermera et la borne s’ouvrira sur ce navigateur.</p>
       <label class="field"><span>Nom du poste <small>facultatif</small></span><input name="label" maxlength="60" placeholder="Ex. Borne accueil du CDI" autocomplete="off"></label>`,"Activer",async(form)=>{
