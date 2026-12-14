@@ -1,5 +1,9 @@
 # Journal des versions
 
+## v1.21.2 · Borne : nom retapé = sortie
+
+- Un élève déjà présent qui choisit à nouveau son nom (toucher, ou Entrée avec un seul résultat) est **noté sorti**, comme lorsqu’il rescanne sa carte.
+
 ## v1.21.1 · Connexion ENT Hauts-de-France (CAS)
 
 - **Adresse de service fixe** : TiceCDI envoie au CAS exactement l’adresse de retour (`…/api/auth/sso/callback`), sans paramètre d’état. Les ENT qui comparent cette adresse à l’URL du connecteur (Edifice, enthdf.fr) acceptent le ticket : déclarez l’adresse de retour comme **URL du connecteur**, type CAS « Défaut ». L’état reste lié au navigateur par cookie.
