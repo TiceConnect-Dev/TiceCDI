@@ -1,5 +1,5 @@
 // Tableau de bord en direct, arrivée manuelle d’un élève, motif de présence et notifications du personnel.
-import { api, e, icon, notice, time } from "./shared.js";
+import { api, e, icon, notice, time, urlFor } from "./shared.js";
 
 // Motifs proposés (un autre motif peut être saisi librement).
 export const reasons = ["Travail personnel","Lecture","Recherche documentaire","Ordinateur ou impression","Devoir ou exposé","Orientation","Envoyé par un professeur","Permanence"];
@@ -37,7 +37,7 @@ export const eventList = (rows, now) => rows.length
   : `<p class="hint live-empty">Aucune alerte depuis 24 heures.</p>`;
 
 // Page « En direct » : rafraîchie toutes les 10 secondes sans clignotement (seul le contenu change).
-export async function renderLive(target, { section, button, canArrive, openArrival, setTimer }) {
+export async function renderLive(target, { section, button, canArrive, canPlan = false, canSeePlanning = false, openArrival, setTimer }) {
   target.innerHTML = section("Tableau de bord en direct", "Présences, places, arrivées et alertes du CDI, actualisés toutes les 10 secondes.",
     (canArrive ? button("Ajouter un élève", "plus", 'id="live-add"', "primary") : ""))
     + `<div id="live-body" aria-live="polite"></div>`;
@@ -47,7 +47,7 @@ export async function renderLive(target, { section, button, canArrive, openArriv
   async function load() {
     try {
       const data = await api("/gestion/direct", "GET", undefined, { background:true });
-      const html = board(data);
+      const html = board(data, { canPlan, canSeePlanning });
       if (html !== last) { last = html; body.innerHTML = html; paint(body); }
     } catch (error) { body.innerHTML = notice(error.message, "error"); }
   }
@@ -55,7 +55,7 @@ export async function renderLive(target, { section, button, canArrive, openArriv
   setTimer(setInterval(load, 10_000));
 }
 
-function board(d) {
+function board(d, rights = {}) {
   const ratio = d.capacity ? Math.min(1, d.occupied / d.capacity) : 0;
   const level = !d.capacity ? "none" : d.places === 0 ? "full" : ratio >= .9 ? "high" : ratio >= .6 ? "mid" : "low";
   const current = d.planning.find((row) => row.start_min <= d.minute && row.end_min > d.minute);
@@ -72,25 +72,92 @@ function board(d) {
     <section class="live-card"><span class="live-label">Aujourd’hui</span><b class="live-number">${d.today.visits}</b><p>passage${d.today.visits > 1 ? "s" : ""} · ${d.today.students} élève${d.today.students > 1 ? "s" : ""}</p></section>
     <section class="live-card"><span class="live-label">Créneau</span><p class="live-slot">${current ? `<b>En cours</b> ${slot(current)}` : "Aucun créneau en cours"}</p>${next ? `<p class="live-next">Ensuite : ${slot(next)}</p>` : ""}</section>
   </div>
+  ${dayPlan(d, rights)}
   <div class="live-grid">
     <section class="panel panel-body live-panel"><h2>${icon("login")} Dernières arrivées</h2>${d.arrivals.length ? `<ul class="live-list">${d.arrivals.map((row) => `<li><time>${time(row.starts_at)}</time><span>${person(row)}</span><small>${e(row.class_name)}${row.source !== "individuel" ? " · avec la classe" : ""}${row.reason ? " · " + e(row.reason) : ""}</small></li>`).join("")}</ul>` : `<p class="hint live-empty">Aucune arrivée aujourd’hui.</p>`}</section>
     <section class="panel panel-body live-panel"><h2>${icon("clock")} Départs dans 15 minutes</h2>${d.leaving.length ? `<ul class="live-list">${d.leaving.map((row) => `<li><time>${time(row.expires_at)}</time><span>${person(row)}</span><small>${e(row.class_name)}</small></li>`).join("")}</ul>` : `<p class="hint live-empty">Aucun départ prévu dans le quart d’heure.</p>`}</section>
     <section class="panel panel-body live-panel"><h2>${icon("grid")} Classes présentes</h2>${d.classes.length ? `<ul class="live-classes">${d.classes.map((row) => `<li><span>${e(row.name)}</span><progress max="${Math.max(...d.classes.map((item) => item.total))}" value="${row.total}" aria-hidden="true"></progress><b>${row.total}</b></li>`).join("")}</ul>` : `<p class="hint live-empty">Personne au CDI.</p>`}</section>
     <section class="panel panel-body live-panel"><h2>${icon("bell")} Alertes</h2>${eventList(d.events, d.now)}</section>
-    <section class="panel panel-body live-panel live-wide"><h2>${icon("calendar")} Planning du jour</h2>${timeline(d)}</section>
   </div>`;
 }
 
+// Planning du jour : état actuel de l’accueil, frise graduée (horaires, créneaux, heure actuelle) et agenda.
+const kindName = { cours:"Cours", atelier:"Atelier", reservation:"Réservation", fermeture:"Fermeture", autre:"Autre" };
+const duration = (minutes) => minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? " " + String(minutes % 60).padStart(2, "0") : ""}`;
+const blocksStudents = (row) => row.kind === "fermeture" || row.students_allowed === 0;
+export function dayState(d) {
+  const minute = d.minute;
+  const open = (at) => !d.use_hours || d.hours.some((row) => row.start_min <= at && row.end_min > at);
+  const slotAt = (at) => d.planning.find((row) => row.start_min <= at && row.end_min > at);
+  const label = (at) => {
+    const slot = slotAt(at);
+    if (slot && blocksStudents(slot)) return "closed-slot";
+    if (!open(at)) return "closed";
+    return slot ? "booked" : "open";
+  };
+  const current = label(minute), slot = slotAt(minute);
+  // Prochain changement d’état visible par les élèves (ouverture, fermeture, début ou fin de créneau).
+  const edges = [...new Set([...d.hours, ...d.planning].flatMap((row) => [row.start_min, row.end_min]))].filter((at) => at > minute).sort((a, b) => a - b);
+  const change = edges.find((at) => label(at) !== current || slotAt(at) !== slot);
+  return { current, slot, change, after: change === undefined ? null : label(change), nextSlot: d.planning.find((row) => row.start_min > minute) };
+}
+function dayPlan(d, { canPlan, canSeePlanning }) {
+  const actions = `${canSeePlanning ? `<a class="btn secondary tiny" href="${urlFor("/gestion/planning")}">${icon("calendar")} Planning de la semaine</a>` : ""}
+    ${canPlan ? `<a class="btn secondary tiny" href="${urlFor("/gestion/planning?nouveau=" + hm(Math.min(1380, Math.ceil(d.minute / 15) * 15)))}">${icon("plus")} Créneau</a>` : ""}`;
+  const items = [...d.hours, ...d.planning];
+  if (!items.length) return `<section class="panel live-day"><header class="live-day-head"><h2>${icon("calendar")} Planning du jour</h2><div class="live-day-actions">${actions}</div></header>
+    <p class="hint live-empty">Aucun horaire d’ouverture ni créneau aujourd’hui.</p></section>`;
+  const state = dayState(d);
+  const words = { open:"Ouvert aux élèves", booked:"Ouvert · créneau en cours", closed:"Fermé", "closed-slot":"Fermé aux élèves" };
+  const until = state.change === undefined ? "jusqu’à la fin de la journée" : `jusqu’à ${hm(state.change)} · dans ${duration(state.change - d.minute)}`;
+  const detail = state.slot ? `${e(state.slot.title)}${state.slot.class_name ? ` · ${e(state.slot.class_name)}` : ""}` : "";
+  const after = state.after && state.change !== undefined ? `Ensuite : ${{ open:"ouvert", booked:"ouvert avec un créneau", closed:"fermé", "closed-slot":"fermé aux élèves" }[state.after]}` : "";
+  return `<section class="panel live-day">
+    <header class="live-day-head"><h2>${icon("calendar")} Planning du jour</h2><div class="live-day-actions">${actions}</div></header>
+    <div class="live-day-status" data-state="${state.current}">
+      <span class="live-day-dot" aria-hidden="true"></span>
+      <div><b>${words[state.current]}</b>${detail ? `<span>${detail}</span>` : ""}</div>
+      <p><strong>${until}</strong>${after ? `<small>${after}</small>` : ""}</p>
+    </div>
+    ${timeline(d)}
+    ${agenda(d)}
+  </section>`;
+}
 function timeline(d) {
-  const items = [...d.hours.map((row) => ({ ...row, kind:"ouvert" })), ...d.planning];
-  if (!items.length) return `<p class="hint live-empty">Aucun horaire ni créneau aujourd’hui.</p>`;
-  const start = Math.min(...items.map((row) => row.start_min)), end = Math.max(...items.map((row) => row.end_min)), span = Math.max(60, end - start);
-  const pos = (minute) => ((minute - start) / span * 100).toFixed(2);
-  const segment = (row) => row.kind === "ouvert" ? "ouvert" : row.kind === "fermeture" || row.students_allowed === 0 ? "fermeture" : "reservation";
-  return `<div class="borne-day-bar live-bar">${items.map((row) => `<i class="seg-${segment(row)}" data-from="${pos(row.start_min)}" data-to="${pos(row.end_min)}"></i>`).join("")}
-    ${d.minute >= start && d.minute <= end ? `<i class="borne-day-now" data-at="${pos(d.minute)}"></i>` : ""}</div>
-    <div class="borne-day-scale"><span>${hm(start)}</span><span class="legend"><i class="seg-ouvert"></i>Ouvert<i class="seg-reservation"></i>Réservé<i class="seg-fermeture"></i>Fermé aux élèves</span><span>${hm(end)}</span></div>
-    ${d.planning.length ? `<ul class="live-list live-slots">${d.planning.map((row) => `<li class="${row.start_min <= d.minute && row.end_min > d.minute ? "is-now" : ""}"><time>${hm(row.start_min)}</time><span>${e(row.title)}${row.class_name ? ` · ${e(row.class_name)}` : ""}</span><small>${hm(row.start_min)} – ${hm(row.end_min)}${row.kind === "fermeture" ? " · fermeture" : row.students_allowed === 0 ? " · élèves refusés" : ""}</small></li>`).join("")}</ul>` : ""}`;
+  const items = [...d.hours, ...d.planning];
+  const start = Math.floor(Math.min(...items.map((row) => row.start_min), d.minute) / 60) * 60;
+  const end = Math.ceil(Math.max(...items.map((row) => row.end_min), Math.min(d.minute + 1, 1440)) / 60) * 60;
+  const span = Math.max(60, end - start);
+  const pos = (minute) => ((Math.max(start, Math.min(end, minute)) - start) / span * 100).toFixed(2);
+  const hours = Array.from({ length:span / 60 + 1 }, (_, i) => start + i * 60);
+  const openRows = d.use_hours ? d.hours : [{ start_min:start, end_min:end }];
+  const now = d.minute >= start && d.minute <= end;
+  return `<div class="day-line" role="img" aria-label="Frise du ${hm(start)} au ${hm(end)}">
+    <div class="day-track">
+      ${openRows.map((row) => `<i class="day-open" data-from="${pos(row.start_min)}" data-to="${pos(row.end_min)}"></i>`).join("")}
+      ${d.planning.map((row) => `<span class="day-slot cal-${e(row.kind)}${blocksStudents(row) ? " is-blocking" : ""}${row.end_min <= d.minute ? " is-past" : ""}" data-from="${pos(row.start_min)}" data-to="${pos(row.end_min)}" title="${hm(row.start_min)} – ${hm(row.end_min)} · ${e(row.title)}${row.class_name ? " · " + e(row.class_name) : ""}">
+        ${blocksStudents(row) ? icon("lock") : ""}<b>${e(row.title)}</b>${row.class_name ? `<small>${e(row.class_name)}</small>` : ""}</span>`).join("")}
+      ${now ? `<i class="day-past" data-from="0" data-to="${pos(d.minute)}"></i>` : ""}
+    </div>
+    ${now ? `<i class="day-now" data-at="${pos(d.minute)}"><em>${hm(d.minute)}</em></i>` : ""}
+    <div class="day-ticks" aria-hidden="true">${hours.map((minute, i) => `<span data-at="${pos(minute)}"${i % 2 && i < hours.length - 1 ? ' class="is-odd"' : ""}>${String(minute / 60).padStart(2, "0")} h</span>`).join("")}</div>
+  </div>
+  <div class="day-legend"><span><i class="day-key-open"></i>Ouvert</span>${d.use_hours ? `<span><i class="day-key-closed"></i>Hors horaires</span>` : ""}
+    ${[...new Set(d.planning.map((row) => row.kind))].map((kind) => `<span><i class="cal-${e(kind)} day-key-slot"></i>${kindName[kind] ?? "Créneau"}</span>`).join("")}
+    ${d.planning.some(blocksStudents) ? `<span>${icon("lock")} Borne fermée aux élèves</span>` : ""}</div>`;
+}
+function agenda(d) {
+  if (!d.planning.length) return `<p class="hint live-empty">Aucun créneau réservé aujourd’hui : le CDI suit ses horaires d’ouverture.</p>`;
+  return `<ol class="day-agenda">${d.planning.map((row) => {
+    const done = row.end_min <= d.minute, running = row.start_min <= d.minute && !done;
+    const status = done ? `<em class="day-tag">Terminé</em>` : running ? `<em class="day-tag is-now">En cours · encore ${duration(row.end_min - d.minute)}</em>` : `<em class="day-tag is-soon">Dans ${duration(row.start_min - d.minute)}</em>`;
+    const progress = running ? `<progress max="${row.end_min - row.start_min}" value="${d.minute - row.start_min}" aria-hidden="true"></progress>` : "";
+    return `<li class="${done ? "is-done" : running ? "is-now" : ""}">
+      <time>${hm(row.start_min)}<small>${hm(row.end_min)}</small></time>
+      <span class="day-kind cal-${e(row.kind)}" aria-hidden="true"></span>
+      <div><b>${e(row.title)}</b><small>${kindName[row.kind] ?? "Créneau"}${row.class_name ? ` · ${e(row.class_name)}` : ""}${blocksStudents(row) ? ` · ${icon("lock")} élèves refusés` : " · élèves acceptés"}</small>${progress}</div>
+      ${status}</li>`;
+  }).join("")}</ol>`;
 }
 // Positions appliquées en JavaScript (politique CSP : pas de style en ligne dans le HTML).
 function paint(root) {

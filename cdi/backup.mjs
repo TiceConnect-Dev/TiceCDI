@@ -19,7 +19,7 @@ const schema = {
   group_members: { text: "group_id student_id", unique: ["group_id student_id"], references: {group_id:"school_groups",student_id:"students"} },
   // Profs et personnels des groupes (v1.21).
   group_staff: { text: "group_id staff_id", unique: ["group_id staff_id"], references: {group_id:"school_groups",staff_id:"students"} },
-  planning: { text: "id day title kind class_id? notes group_id?", integer: "start_min end_min students_allowed", unique: ["id"],
+  planning: { text: "id day title kind class_id? notes group_id? series_id?", integer: "start_min end_min students_allowed", unique: ["id"],
     references: {class_id:"classes",group_id:"school_groups"} },
   attendance: { text: "id plan_id? roster_kind roster_id roster_name title actor", integer: "started_at ended_at? duration",
     unique: ["id", "plan_id"], references: {plan_id:"planning"} },
@@ -95,6 +95,8 @@ export async function exportBackup(m, clock, fail) {
 function upgradeBackup(backup) {
   for (const row of Array.isArray(backup?.tables?.planning) ? backup.tables.planning : []) {
     if (object(row) && !Object.hasOwn(row, "students_allowed")) row.students_allowed = row.kind === "fermeture" ? 0 : 1;
+    // Antérieures à la v1.22 : pas de créneaux répétés.
+    if (object(row) && !Object.hasOwn(row, "series_id")) row.series_id = null;
   }
   // Antérieures à la v1.20 : ni profs ni personnels (classes réservées ajoutées, tables vides).
   if (object(backup?.tables)) {

@@ -134,6 +134,10 @@ function backupResource(Store $db, array $me, string $path, string $method, int 
             if (is_array($row) && !array_key_exists('students_allowed', $row)) {
                 $backup['tables']['planning'][$index]['students_allowed'] = ($row['kind'] ?? '') === 'fermeture' ? 0 : 1;
             }
+            // Antérieures à la v1.22 : pas de créneaux répétés.
+            if (is_array($row) && !array_key_exists('series_id', $row)) {
+                $backup['tables']['planning'][$index]['series_id'] = null;
+            }
         }
     }
     // Antérieures à la v1.20 : ni profs ni personnels (classes réservées ajoutées, tables vides).

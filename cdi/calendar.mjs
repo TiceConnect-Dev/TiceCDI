@@ -100,15 +100,16 @@ export function saveOpeningHours(m, enabled, hours, me, before) {
   ]);
 }
 const details = `SELECT p.id,p.day,p.start_min,p.end_min,p.title,p.kind,p.students_allowed,COALESCE(c.name,g.name) AS class_name`;
+const maxRepeats = 60;
 export async function weekPlanning(m, start, internal = false) {
   const [data, rows] = await Promise.all([
     openingHours(m),
-    m.list(`${details}${internal ? ",p.class_id,p.group_id,p.notes,(SELECT id FROM attendance WHERE plan_id=p.id) AS attendance_id" : ""} FROM planning p LEFT JOIN classes c ON c.id=p.class_id
+    m.list(`${details}${internal ? ",p.class_id,p.group_id,p.notes,p.series_id,(SELECT id FROM attendance WHERE plan_id=p.id) AS attendance_id" : ""} FROM planning p LEFT JOIN classes c ON c.id=p.class_id
       LEFT JOIN school_groups g ON g.id=p.group_id WHERE p.day>=? AND p.day<? ORDER BY p.day,p.start_min`, start, shiftDay(start,7)),
   ]);
   return { ...data, rows, start, end:shiftDay(start,6), now:parisClock() };
 }
-export async function changeSlot(m, item, body, fail, nameLabel, me) {
+export async function changeSlot(m, item, body, fail, nameLabel, me, series = null) {
   const {day,start_min:start,end_min:end,kind} = body;
   if (!validDay(day) || !Number.isInteger(start) || !Number.isInteger(end) || start<0 || end>1440 || end-start<5) fail(400,"Indiquez une date et une plage d’au moins cinq minutes.");
   if (!scheduleKinds.includes(kind)) fail(400,"Sélectionnez un type de créneau.");
@@ -130,11 +131,68 @@ export async function changeSlot(m, item, body, fail, nameLabel, me) {
   const values = [day,start,end,title,kind,classId,groupId,notes,students];
   const statement = item
     ? m.stmt(`UPDATE planning SET day=?,start_min=?,end_min=?,title=?,kind=?,class_id=?,group_id=?,notes=?,students_allowed=? WHERE id=? AND ${free}`,...values,ident,day,end,start,ident)
-    : m.stmt(`INSERT INTO planning (id,day,start_min,end_min,title,kind,class_id,group_id,notes,students_allowed) SELECT ?,?,?,?,?,?,?,?,?,? WHERE ${free}`,ident,...values,day,end,start,"");
+    : m.stmt(`INSERT INTO planning (id,day,start_min,end_min,title,kind,class_id,group_id,notes,students_allowed,series_id) SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE ${free}`,ident,...values,series,day,end,start,"");
   const after={day,start_min:start,end_min:end,title,kind,class_id:classId,group_id:groupId,notes,students_allowed:students};
   const [result]=await m.batch([statement,audit(m,me,"planning",item?"Modification du créneau":"Création du créneau",title,before,after,true)]);
   if (!result.meta.changes) fail(409,"Un créneau occupe déjà tout ou partie de cette plage.");
-  return { ok:true };
+  return { ok:true, id:ident };
+}
+
+// Répétition : chaque semaine ou toutes les deux semaines jusqu’à une date (60 créneaux au plus, un an au plus).
+function readRepeat(body, fail) {
+  const repeat = body.repeat;
+  if (repeat === undefined || repeat === null) return null;
+  if (typeof repeat !== "object" || ![1,2].includes(repeat.every) || !validDay(repeat.until) || !validDay(body.day)
+    || repeat.until <= body.day || repeat.until > shiftDay(body.day,366)) fail(400,"Choisissez une date de fin de répétition dans l’année qui suit le premier créneau.");
+  return repeat;
+}
+const conflict = (error) => error?.status === 409;
+
+// Création d’un créneau, répété si demandé : les semaines déjà occupées sont ignorées et signalées.
+export async function createSlots(m, body, fail, nameLabel, me) {
+  const repeat = readRepeat(body, fail);
+  if (!repeat) return changeSlot(m, null, body, fail, nameLabel, me);
+  const series = crypto.randomUUID();
+  const first = await changeSlot(m, null, body, fail, nameLabel, me, series);
+  const skipped = [];
+  let added = 1;
+  for (let day = shiftDay(body.day, 7 * repeat.every); day <= repeat.until && added + skipped.length < maxRepeats; day = shiftDay(day, 7 * repeat.every)) {
+    try { await changeSlot(m, null, { ...body, day }, fail, nameLabel, me, series); added++; }
+    catch (error) { if (conflict(error)) skipped.push(day); else throw error; }
+  }
+  return { ok:true, id:first.id, added, skipped };
+}
+
+// Modification : ce créneau seulement, ou ce créneau et les suivants de sa série (même décalage de date, mêmes horaires et détails).
+export async function updateSlots(m, item, body, fail, nameLabel, me) {
+  const before = await m.one("SELECT day,series_id FROM planning WHERE id=?", item);
+  if (!before) fail(404,"Créneau introuvable.");
+  const result = await changeSlot(m, item, body, fail, nameLabel, me);
+  if (body.scope !== "suivants" || !before.series_id) return result;
+  const gap = Math.round((Date.parse(body.day + "T00:00:00Z") - Date.parse(before.day + "T00:00:00Z")) / dayLength);
+  const later = await m.list("SELECT id,day FROM planning WHERE series_id=? AND day>? AND id<>? ORDER BY day", before.series_id, before.day, item);
+  const skipped = [];
+  let updated = 1;
+  for (const row of later) {
+    const day = shiftDay(row.day, gap);
+    try { await changeSlot(m, row.id, { ...body, day }, fail, nameLabel, me); updated++; }
+    catch (error) { if (conflict(error) || error?.status === 400) skipped.push(row.day); else throw error; }
+  }
+  return { ok:true, updated, skipped };
+}
+
+// Suppression : ce créneau seulement, ou ce créneau et les suivants de sa série.
+export async function removeSlots(m, item, scope, me, fail) {
+  const before = await m.one("SELECT day,start_min,end_min,title,kind,series_id FROM planning WHERE id=?", item);
+  if (!before) fail(404,"Créneau introuvable.");
+  const all = scope === "suivants" && before.series_id;
+  const { series_id:series, ...shown } = before;
+  const [removed] = await m.batch([
+    all ? m.stmt("DELETE FROM planning WHERE series_id=? AND day>=?", series, before.day) : m.stmt("DELETE FROM planning WHERE id=?", item),
+    audit(m, me, "planning", all ? "Suppression d’une série de créneaux" : "Suppression du créneau", before.title, shown, null, true),
+  ]);
+  if (!removed.meta.changes) fail(404,"Créneau introuvable.");
+  return { ok:true, removed:removed.meta.changes };
 }
 export async function duplicateWeek(m,start,me) {
   const end = shiftDay(start,7);

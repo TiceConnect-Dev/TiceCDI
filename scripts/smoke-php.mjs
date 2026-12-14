@@ -903,6 +903,37 @@ async function devicesTest(host) {
 }
 
 // Droits fins : « consulter » donne la lecture sans la modification.
+// Créneaux répétés (v1.22) : création d’une série, semaines occupées ignorées, modification et suppression « et les suivants ».
+async function seriesTest(host) {
+  const monday="2031-03-03", w=(n)=>shiftDay(monday,7*n);
+  await host.post("/gestion/planning",{day:w(2),start_min:600,end_min:660,title:"Déjà là",kind:"atelier"});
+  const made=await host.post("/gestion/planning",{day:monday,start_min:600,end_min:660,title:"Atelier lecture",kind:"atelier",repeat:{every:1,until:w(4)}});
+  assert.equal(made.added,4); assert.deepEqual(made.skipped,[w(2)]);
+  await host.post("/gestion/planning",{day:monday,start_min:900,end_min:960,title:"Trop loin",kind:"cours",repeat:{every:1,until:shiftDay(monday,400)}},host.admin,400);
+  await host.post("/gestion/planning",{day:monday,start_min:900,end_min:960,title:"Mauvais rythme",kind:"cours",repeat:{every:3,until:w(2)}},host.admin,400);
+  await host.post("/gestion/planning",{day:monday,start_min:630,end_min:700,title:"Conflit",kind:"cours",repeat:{every:1,until:w(2)}},host.admin,409);
+  const week=async(n)=>(await host.get("/gestion/planning?week="+w(n))).rows.filter(row=>row.series_id);
+  const second=(await week(1))[0];
+  assert.ok(second.series_id && second.series_id===(await week(0))[0].series_id);
+  const body=(row)=>({title:row.title,kind:row.kind,day:row.day,start_min:row.start_min,end_min:row.end_min,notes:row.notes,students_allowed:row.students_allowed===1});
+  const changed=await host.patch("/gestion/planning/"+second.id,{...body(second),day:shiftDay(second.day,1),start_min:615,end_min:675,title:"Atelier BD",scope:"suivants"});
+  assert.equal(changed.updated,3); assert.deepEqual(changed.skipped,[]);
+  assert.equal((await week(0))[0].title,"Atelier lecture");
+  for (const n of [1,3,4]) { const [row]=await week(n); assert.equal(row.title,"Atelier BD"); assert.equal(row.day,shiftDay(w(n),1)); assert.equal(row.start_min,615); }
+  const only=(await week(3))[0];
+  await host.patch("/gestion/planning/"+only.id,{...body(only),title:"Séance unique",scope:"un"});
+  assert.equal((await week(4))[0].title,"Atelier BD");
+  const removed=await host.call("/gestion/planning/"+only.id+"?scope=suivants",{method:"DELETE"});
+  assert.equal(removed.payload.removed,2);
+  assert.equal((await week(3)).length+(await week(4)).length,0);
+  assert.equal((await week(1)).length,1);
+  const single=(await week(0))[0];
+  assert.equal((await host.call("/gestion/planning/"+single.id,{method:"DELETE"})).payload.removed,1);
+  assert.equal((await week(1)).length,1);
+  const live=await host.get("/gestion/direct");
+  assert.equal(typeof live.use_hours,"boolean");
+}
+
 async function viewRightsTest(host) {
   const pass="Mot de passe consultation 2026";
   await host.post("/gestion/comptes",{username:"lecture."+host.kind,name:"Consultation",password:pass,admin:false,
@@ -1022,6 +1053,7 @@ try {
   await kioskCodeTest(node); await kioskCodeTest(phpHost);
   await kioskLinkTest(node); await kioskLinkTest(phpHost);
   await viewRightsTest(node); await viewRightsTest(phpHost);
+  await seriesTest(node); await seriesTest(phpHost);
   await staffTest(node); await staffTest(phpHost);
   await bulkTest(node); await bulkTest(phpHost);
   const idp=await identityProvider();
@@ -1035,7 +1067,7 @@ try {
   await recoveryHost.get("/gestion/dossier/"+n.id, recoveryHost.admin,404);
   assert.equal((await recoveryHost.get(n.stats)).visits,6);
   await verifyLayout([node,phpHost]);
-  console.log("OK · Node et PHP HTTP, migration, activation, rôles, échéances, purge et totaux, restauration, notices, licence, logos, en-têtes de sécurité, double authentification, sessions, connexion ENT, règles de connexion, postes de borne, activation par code, lien de borne, recherche par nom, profs et personnels, analyse détaillée, suppression de classe, droits de consultation et d’export, groupes Pronote, corbeille, actions groupées, journal et annulation des imports.");
+  console.log("OK · Node et PHP HTTP, migration, activation, rôles, échéances, purge et totaux, restauration, notices, licence, logos, en-têtes de sécurité, double authentification, sessions, connexion ENT, règles de connexion, postes de borne, activation par code, lien de borne, recherche par nom, profs et personnels, analyse détaillée, suppression de classe, droits de consultation et d’export, groupes Pronote, corbeille, actions groupées, journal et annulation des imports, créneaux répétés.");
 } catch(error){
   console.error(output);
   throw error;

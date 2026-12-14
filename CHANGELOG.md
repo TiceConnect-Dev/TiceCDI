@@ -1,5 +1,13 @@
 # Journal des versions
 
+## v1.22.0 · Planning du jour et gestion du planning
+
+- **En direct · Planning du jour** refait : état actuel pour les élèves (ouvert, créneau en cours, fermé aux élèves, fermé) avec l’heure du prochain changement, frise graduée heure par heure (horaires d’ouverture, heures hachurées hors ouverture, créneaux nommés, cadenas « élèves refusés », heure actuelle), agenda des créneaux avec statut Terminé / En cours (temps restant et barre d’avancement) / Dans X min. Boutons **Planning de la semaine** et **Créneau** (nouveau créneau à l’heure actuelle).
+- **Créneaux répétés** : chaque semaine ou toutes les deux semaines jusqu’à une date (un an, 60 créneaux au plus) ; les semaines occupées sont ignorées et listées. Modification et suppression de **ce créneau seulement** ou **ce créneau et les suivants**. Migration 0019 ; sauvegardes antérieures acceptées.
+- **Grille du planning** : clic dans une plage libre pour créer un créneau à cette heure, poignée en bas d’un créneau pour changer sa fin, heures hors ouverture hachurées, total de la semaine (heures planifiées, dont sans accueil des élèves).
+- **Formulaire de créneau** : durées rapides (30 min, 55 min, 1 h, 90 min, 2 h), durée affichée, alerte immédiate si la plage est déjà occupée, bouton **Dupliquer**.
+- **Correction** : déplacer un créneau à la souris était refusé (« Indiquez si la borne accepte les élèves… ») ; le déplacement fonctionne de nouveau.
+
 ## v1.21.2 · Borne : nom retapé = sortie
 
 - Un élève déjà présent qui choisit à nouveau son nom (toucher, ou Entrée avec un seul résultat) est **noté sorti**, comme lorsqu’il rescanne sa carte.
