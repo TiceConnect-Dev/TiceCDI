@@ -29,6 +29,16 @@ function publicOrigin(): string
     return (isHttps() ? 'https://' : 'http://') . $host;
 }
 
+/** Ticket CAS refusé : code et message renvoyés par l’ENT (INVALID_SERVICE, INVALID_TICKET…) inscrits au journal. Même texte que cdi/connection.mjs. */
+function casRefusal(array $result): string
+{
+    if (preg_match('~<cas:authenticationFailure[^>]*code=["\']([A-Z_]{1,60})["\'][^>]*>([^<]{0,300})~', $result['body'], $match)) {
+        $message = mb_substr(trim(preg_replace('/\s+/u', ' ', html_entity_decode($match[2], ENT_QUOTES | ENT_XML1, 'UTF-8')) ?? ''), 0, 140, 'UTF-8');
+        return 'Ticket CAS refusé (' . $match[1] . ($message !== '' ? ' · ' . $message : '') . ')';
+    }
+    return 'Ticket CAS refusé (réponse inattendue, HTTP ' . $result['status'] . ')';
+}
+
 function ssoCallbackUrl(string $state = ''): string
 {
     return publicOrigin() . entryPath() . '?route=%2Fapi%2Fauth%2Fsso%2Fcallback' . ($state !== '' ? '&state=' . $state : '');
@@ -223,7 +233,9 @@ function ssoResource(Store $db, string $path, string $method, int $clock): void
         $db->run('DELETE FROM sso_states WHERE expires_at<=?', $clock);
         $db->run('INSERT INTO sso_states VALUES (?,?,?,?)', $state, $nonce, $verifier, $clock + 600_000);
         if ($settings['sso_mode'] === 'cas') {
-            $target = $settings['cas_url'] . '/login?service=' . rawurlencode(ssoCallbackUrl($state));
+            // Adresse de service fixe : certains ENT (Edifice, enthdf.fr…) exigent qu’elle soit identique à l’URL du connecteur.
+            // L’état reste lié au navigateur par le cookie cdi_sso.
+            $target = $settings['cas_url'] . '/login?service=' . rawurlencode(ssoCallbackUrl());
         } else {
             try {
                 $config = oidcDiscovery($settings['oidc_issuer']);
@@ -243,9 +255,14 @@ function ssoResource(Store $db, string $path, string $method, int $clock): void
     if ($path !== '/api/auth/sso/callback' || $method !== 'GET') {
         fail(404, 'Action introuvable.');
     }
-    $state = q('state');
     $bound = $_COOKIE['cdi_sso'] ?? '';
-    if (!preg_match('/^[a-f0-9]{32}$/D', $state) || !is_string($bound) || !hash_equals($state, $bound)) {
+    $bound = is_string($bound) ? $bound : '';
+    // Tuile du connecteur ouverte depuis l’ENT (adresse de retour sans ticket ni connexion en cours) : la connexion démarre.
+    if ($settings['sso_mode'] === 'cas' && !isset($_GET['ticket']) && $bound === '') {
+        redirectTo(pageUrl('/api/auth/sso/start'));
+    }
+    $state = $settings['sso_mode'] === 'cas' ? $bound : q('state');
+    if (!preg_match('/^[a-f0-9]{32}$/D', $state) || !hash_equals($state, $bound)) {
         ssoFailure($db, 'Retour ENT non reconnu');
     }
     $saved = $db->one('SELECT * FROM sso_states WHERE state=? AND expires_at>?', $state, $clock);
@@ -259,11 +276,11 @@ function ssoResource(Store $db, string $path, string $method, int $clock): void
             if (!preg_match('/^[\w.-]{1,256}$/D', $ticket)) {
                 ssoFailure($db, 'Ticket CAS absent');
             }
-            $result = outbound($settings['cas_url'] . '/serviceValidate?service=' . rawurlencode(ssoCallbackUrl($state)) . '&ticket=' . rawurlencode($ticket));
-            if (!str_contains($result['body'], '<cas:authenticationSuccess>')) {
-                ssoFailure($db, 'Ticket CAS refusé');
+            $result = outbound($settings['cas_url'] . '/serviceValidate?service=' . rawurlencode(ssoCallbackUrl()) . '&ticket=' . rawurlencode($ticket));
+            if (!preg_match('~<cas:authenticationSuccess[\s>]~', $result['body'])) {
+                ssoFailure($db, casRefusal($result));
             }
-            $login = preg_match('~<cas:user>([^<]{1,200})</cas:user>~', $result['body'], $match) ? html_entity_decode(trim($match[1]), ENT_QUOTES | ENT_XML1, 'UTF-8') : '';
+            $login = preg_match('~<cas:user>\s*([^<]{1,200}?)\s*</cas:user>~', $result['body'], $match) ? html_entity_decode(trim($match[1]), ENT_QUOTES | ENT_XML1, 'UTF-8') : '';
         } else {
             $code = q('code');
             if ($code === '' || strlen($code) > 2000) {

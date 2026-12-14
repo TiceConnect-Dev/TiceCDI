@@ -106,6 +106,14 @@ export async function connectionApi(ctx) {
   fail(404, "Action introuvable.");
 }
 
+// Ticket CAS refusé : code et message renvoyés par l’ENT (INVALID_SERVICE, INVALID_TICKET…) inscrits au journal pour le diagnostic.
+export function casRefusal(result) {
+  const failure = result.text.match(/<cas:authenticationFailure[^>]*code=["']([A-Z_]{1,60})["'][^>]*>([^<]{0,300})/);
+  const detail = failure ? `${failure[1]}${xmlText(failure[2]) ? " · " + xmlText(failure[2]).replace(/\s+/g, " ").slice(0, 140) : ""}`
+    : `réponse inattendue, HTTP ${result.status}`;
+  return "Ticket CAS refusé (" + detail + ")";
+}
+
 // Connexion ENT. `links` fournit les adresses propres à l’édition (redirection, pages).
 export async function ssoApi(ctx) {
   const { m, request, path, method, clock, fail, links, finish, audit, trace, cookieHeader } = ctx;
@@ -120,7 +128,9 @@ export async function ssoApi(ctx) {
     ]);
     let target;
     if (settings.sso_mode === "cas") {
-      target = settings.cas_url + "/login?service=" + encodeURIComponent(links.callback(state));
+      // Adresse de service fixe, sans paramètre : certains ENT (Edifice, enthdf.fr…) exigent qu’elle soit identique à l’URL du connecteur.
+      // L’état reste lié au navigateur par le cookie cdi_sso.
+      target = settings.cas_url + "/login?service=" + encodeURIComponent(links.callback());
     } else {
       const config = await discovery(settings.oidc_issuer).catch(() => fail(502, "Le fournisseur d’identité ne répond pas."));
       const query = new URLSearchParams({ response_type:"code", client_id:settings.oidc_client_id, redirect_uri:links.callback(), scope:"openid profile email",
@@ -135,8 +145,11 @@ export async function ssoApi(ctx) {
     await m.batch([audit(m, { name:who }, "securite", "Échec de connexion ENT", reason, null, trace)]);
     return new Response(null, { status:303, headers:{ Location:links.page("/connexion", { sso:"echec" }), "Cache-Control":"no-store", "Set-Cookie":cookieHeader("cdi_sso", "", 0, "Lax") } });
   };
-  const state = url.searchParams.get("state") ?? "";
   const bound = request.headers.get("cookie")?.match(/(?:^|;\s*)cdi_sso=([a-f0-9]{32})(?:;|$)/)?.[1];
+  // Tuile du connecteur ouverte depuis l’ENT (adresse de retour sans ticket ni connexion en cours) : la connexion démarre.
+  if (settings.sso_mode === "cas" && !url.searchParams.has("ticket") && !bound)
+    return new Response(null, { status:303, headers:{ Location:links.page("/api/auth/sso/start"), "Cache-Control":"no-store" } });
+  const state = settings.sso_mode === "cas" ? bound ?? "" : url.searchParams.get("state") ?? "";
   if (!/^[a-f0-9]{32}$/.test(state) || bound !== state) return failure("Retour ENT non reconnu");
   const saved = await m.one("SELECT * FROM sso_states WHERE state=? AND expires_at>?", state, clock);
   await m.run("DELETE FROM sso_states WHERE state=?", state);
@@ -146,9 +159,9 @@ export async function ssoApi(ctx) {
     if (settings.sso_mode === "cas") {
       const ticket = url.searchParams.get("ticket") ?? "";
       if (!/^[\w.-]{1,256}$/.test(ticket)) return failure("Ticket CAS absent");
-      const result = await outbound(`${settings.cas_url}/serviceValidate?service=${encodeURIComponent(links.callback(state))}&ticket=${encodeURIComponent(ticket)}`);
-      if (!/<cas:authenticationSuccess>/.test(result.text)) return failure("Ticket CAS refusé");
-      login = xmlText(result.text.match(/<cas:user>([^<]{1,200})<\/cas:user>/)?.[1] ?? "");
+      const result = await outbound(`${settings.cas_url}/serviceValidate?service=${encodeURIComponent(links.callback())}&ticket=${encodeURIComponent(ticket)}`);
+      if (!/<cas:authenticationSuccess[\s>]/.test(result.text)) return failure(casRefusal(result));
+      login = xmlText(result.text.match(/<cas:user>\s*([^<]{1,200}?)\s*<\/cas:user>/)?.[1] ?? "");
     } else {
       const code = url.searchParams.get("code") ?? "";
       if (!code || code.length > 2000) return failure("Code OpenID Connect absent");
