@@ -581,7 +581,7 @@ const tabGroups = { jour:"Au quotidien", eleves:"Élèves et classes", borne:"Bo
 const menuKey = "ticecdi-menu";
 function menuState() { try { return JSON.parse(localStorage.getItem(menuKey)) || {}; } catch { return {}; } }
 function saveMenuState(state) { try { localStorage.setItem(menuKey, JSON.stringify(state)); } catch { /* navigateur sans stockage */ } }
-let me, view, records = [], classes = [], activeFilters = { q:"", class:"", archived:"" }, toastTimer, refreshTimer, rosterVersion = 0;
+let me, view, records = [], rightGroups = [], classes = [], activeFilters = { q:"", class:"", archived:"" }, toastTimer, refreshTimer, rosterVersion = 0;
 const can = (right) => right === "self" || (right === "admin" ? me.admin : me.rights.includes(right));
 const gestion = (resource, method, body) => api("/gestion/" + resource, method, body);
 const rowAction = (text, glyph, action, id, mode = "secondary tiny") => button(text, glyph, `data-action="${action}" data-id="${e(id)}"`, mode);
@@ -799,16 +799,27 @@ async function render() {
         <td>${active(row) ? pill("En cours","red") : pill(row.revoked_at ? "Levée" : "Terminée","gray")}</td><td>${active(row) && can("exclusions") ? rowAction("Lever","check","exclude-lift",row.id) : "—"}</td></tr>`))
         : empty("Aucune exclusion enregistrée", "Les exclusions du CDI apparaîtront ici.", "ban")) + "</section>";
   } else if (view === "comptes") {
-    records = (await gestion("comptes")).rows;
+    const [accounts, groups] = await Promise.all([gestion("comptes"), gestion("groupes-droits")]);
+    records = accounts.rows;
+    rightGroups = groups.rows;
+    const groupName = (row) => rightGroups.find((group) => group.id === row.group_id)?.name;
+    const groupEditable = (group) => me.admin || (can("comptes") && group.rights.every(can));
     $("#main").innerHTML = section("Comptes et droits", "Attribuez les accès au personnel du CDI, à la vie scolaire et aux autres services.", can("comptes") ? button("Créer un compte", "plus", 'data-action="account-new"', "primary") : readOnlyPill())
       + '<section class="panel table-panel"><div class="table-top"><h2>Comptes du personnel</h2></div>'
       + table(["Compte", "Accès", "Double authentification", "Actions"], records.map((row) => {
         const editable = me.admin || (can("comptes") && !row.admin && row.id !== me.id && row.rights.every(can));
+        const group = !row.admin && groupName(row);
         return `<tr><td><strong>${e(row.name)}</strong><small>${e(row.username)}${row.id === me.id ? " · Votre compte" : ""}</small></td>
-          <td class="multiline">${row.admin ? pill("Administrateur") : e(rightsSummary(row.rights))}</td>
+          <td class="multiline">${row.admin ? pill("Administrateur") : group ? `${pill(group)}<small>Droits du groupe</small>` : e(rightsSummary(row.rights))}</td>
           <td>${row.mfa ? pill("Activée","green") : pill("Non","gray")}</td>
           <td>${editable ? `<div class="button-row">${rowAction("Modifier","edit","account-edit",row.id)}${me.admin && row.mfa && row.id !== me.id ? rowAction("Réinitialiser la 2FA","refresh","account-mfa-reset",row.id) : ""}${row.id !== me.id ? rowAction("Supprimer","trash","account-delete",row.id,"danger tiny") : ""}</div>` : "—"}</td></tr>`;
-      })) + "</section>";
+      })) + "</section>"
+      + `<section class="panel table-panel"><div class="table-top"><h2>Groupes de droits</h2>${can("comptes") ? button("Nouveau groupe", "plus", 'data-action="right-group-new"') : ""}</div>
+        <p class="subtle table-note">Les comptes d’un groupe suivent ses droits : modifier le groupe change aussitôt les accès de tous ses membres.</p>`
+      + (rightGroups.length ? table(["Groupe", "Droits", "Comptes", "Actions"], rightGroups.map((group) => `<tr><td><strong>${e(group.name)}</strong></td>
+          <td class="multiline">${e(rightsSummary(group.rights))}</td><td>${pill(group.members + (group.members > 1 ? " comptes" : " compte"), group.members ? "" : "gray")}</td>
+          <td>${groupEditable(group) ? `<div class="button-row">${rowAction("Modifier","edit","right-group-edit",group.id)}${rowAction("Supprimer","trash","right-group-delete",group.id,"danger tiny")}</div>` : "—"}</td></tr>`))
+        : empty("Aucun groupe de droits", "Créez un groupe pour donner les mêmes accès à plusieurs comptes.", "lock")) + "</section>";
   }
 }
 
@@ -1163,19 +1174,62 @@ function exclusionDialog(known) {
       },
     });
 }
-function accountDialog(row) {
-  const own = row?.id === me.id;
-  const has = (right) => Boolean(row?.rights.includes(right));
-  const profiles = {
-    vie:["presence","planning_voir","exclusions_voir","eleves_voir"],
-    enseignant:["planning_voir","export_planning","seances_voir"],
-    direction:["presence","planning_voir","export_planning","seances_voir","export_appel","exclusions_voir","eleves_voir","classes_voir","groupes_voir","reglages_voir","statistiques","export_statistiques","journal","comptes_voir"],
-    cdi:["sorties","planning","export_planning","arrivees","export_appel","exclusions","eleves","classes","groupes","statistiques","export_statistiques","import","badges","borne"],
-    rgpd:["dossiers_voir","donnees","export_dossiers","effacer","eleves_voir","journal"],
-  };
+// Tableau des droits par rubrique, commun aux comptes et aux groupes de droits.
+function rightsMatrix(rights) {
+  const has = (right) => Boolean(right && rights.includes(right));
   // Un agent non administrateur ne peut accorder que les droits qu’il possède lui-même.
   const option = (area, level, key) => `<label class="right-level${key && !can(key) ? " locked" : ""}"><input type="radio" name="area-${area}" value="${key ?? ""}" ${key && !can(key) ? "disabled" : ""}
     ${(key ? has(key) && (level !== "view" || !has(rightAreas[area][2])) : !has(rightAreas[area][1]) && !has(rightAreas[area][2])) ? "checked" : ""}><span>${level === "none" ? "Aucun" : level === "view" ? "Consulter" : "Gérer"}</span></label>`;
+  return `<div class="rights-matrix" role="group" aria-label="Droits par rubrique">
+      <div class="rights-head"><span>Rubrique</span><span>Aucun</span><span>Consulter</span><span>Gérer</span><span>Exporter</span></div>
+      ${rightAreas.map(([label, view, manage, hint, exportKey], area) => `<div class="rights-row" data-area="${area}"><div><strong>${e(label)}</strong>${hint ? `<small>${e(hint)}</small>` : ""}</div>
+        ${option(area, "none", null)}${option(area, "view", view)}${manage ? option(area, "manage", manage) : `<span class="right-none" aria-hidden="true">—</span>`}
+        ${exportKey ? `<label class="right-export${can(exportKey) ? "" : " locked"}" title="Exporter en PDF ou CSV"><input type="checkbox" name="rights" value="${exportKey}" ${has(exportKey) ? "checked" : ""} ${can(exportKey) ? "" : "disabled"}><span>Exporter</span></label>` : `<span class="right-none" aria-hidden="true">—</span>`}</div>`).join("")}
+    </div>
+    <p class="subtle">« Exporter » permet les PDF et CSV de la rubrique, jamais les sauvegardes complètes, qui ont leur propre case ci-dessous.</p>
+    <fieldset><legend>Actions complémentaires</legend><div class="permission-grid">${rightActions.map(([key, label]) =>
+      `<label class="check-line${can(key) ? "" : " locked"}"><input type="checkbox" name="rights" value="${key}" ${has(key) ? "checked" : ""} ${can(key) ? "" : "disabled"}> ${e(label)}</label>`).join("")}</div></fieldset>`;
+}
+// Comportement du tableau : export désactivé sans accès à la rubrique, remplissage depuis un groupe, lecture seule.
+function bindRightsMatrix(form) {
+  let frozen = false;
+  const exportBoxes = () => rightAreas.map(([, , , , exportKey], area) => [area, exportKey && form.querySelector(`input[name="rights"][value="${exportKey}"]`)]).filter(([, box]) => box);
+  const sync = () => {
+    for (const input of $$('.rights-matrix input[type=radio], .permission-grid input[name="rights"]', form)) input.disabled = frozen || (input.value !== "" && !can(input.value));
+    for (const [area, box] of exportBoxes()) {
+      const none = !form.querySelector(`input[name="area-${area}"]:checked`)?.value;
+      box.disabled = frozen || none || !can(box.value);
+      if (none) box.checked = false;
+      box.closest(".right-export").classList.toggle("off", none && !frozen);
+    }
+    form.querySelector(".rights-zone")?.classList.toggle("rights-follow", frozen);
+  };
+  const fill = (rights) => {
+    rightAreas.forEach(([, view, manage], area) => {
+      const value = manage && rights.includes(manage) ? manage : rights.includes(view) ? view : "";
+      const input = form.querySelector(`input[name="area-${area}"][value="${value}"]`);
+      if (input && (frozen || can(value) || value === "")) input.checked = true;
+    });
+    for (const input of $$('.permission-grid input[name="rights"]', form)) if (frozen || can(input.value)) input.checked = rights.includes(input.value);
+    for (const [, box] of exportBoxes()) if (frozen || can(box.value)) box.checked = rights.includes(box.value);
+    sync();
+  };
+  for (const input of $$('.rights-matrix input[type=radio]', form)) input.addEventListener("change", sync);
+  sync();
+  return {
+    fill,
+    freeze(value) { frozen = value; sync(); },
+    read() {
+      const fields = new FormData(form);
+      return [...rightAreas.map((_, area) => fields.get("area-" + area)).filter(Boolean), ...fields.getAll("rights")];
+    },
+  };
+}
+function accountDialog(row) {
+  let matrix;
+  const own = row?.id === me.id;
+  const usable = (group) => me.admin || group.rights.every(can);
+  const current = rightGroups.find((group) => group.id === row?.group_id);
   dialogForm(row ? "Modifier le compte" : "Créer un compte", `
     <div class="form-grid">
       <label class="field"><span>Nom d’affichage</span><input name="name" value="${e(row?.name)}" maxlength="100" required></label>
@@ -1184,25 +1238,16 @@ function accountDialog(row) {
     <label class="field"><span>${row ? "Nouveau mot de passe (facultatif)" : "Mot de passe"}</span><input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="160" ${row ? "" : "required"}><small>12 caractères au minimum.</small></label>
     ${me.admin ? `<label class="check-line"><input type="checkbox" name="admin" ${row?.admin ? "checked" : ""} ${own ? "disabled" : ""}> Administrateur · tous les accès</label>` : ""}
     <div id="custom-rights" class="stack">
-      <label class="field"><span>Modèle</span><select name="profile"><option value="">Droits personnalisés</option>
-        <option value="vie">Vie scolaire · consultation</option><option value="enseignant">Enseignant · planning et fiches d’appel</option>
-        <option value="direction">Direction · consultation complète</option><option value="cdi">Équipe CDI · gestion courante</option>
-        <option value="rgpd">Référent données · dossiers individuels</option></select>
-        <small>Un modèle remplit le tableau ; chaque ligne reste modifiable.</small></label>
-      <div class="rights-matrix" role="group" aria-label="Droits par rubrique">
-        <div class="rights-head"><span>Rubrique</span><span>Aucun</span><span>Consulter</span><span>Gérer</span><span>Exporter</span></div>
-        ${rightAreas.map(([label, view, manage, hint, exportKey], area) => `<div class="rights-row" data-area="${area}"><div><strong>${e(label)}</strong>${hint ? `<small>${e(hint)}</small>` : ""}</div>
-          ${option(area, "none", null)}${option(area, "view", view)}${manage ? option(area, "manage", manage) : `<span class="right-none" aria-hidden="true">—</span>`}
-          ${exportKey ? `<label class="right-export${can(exportKey) ? "" : " locked"}" title="Exporter en PDF ou CSV"><input type="checkbox" name="rights" value="${exportKey}" ${has(exportKey) ? "checked" : ""} ${can(exportKey) ? "" : "disabled"}><span>Exporter</span></label>` : `<span class="right-none" aria-hidden="true">—</span>`}</div>`).join("")}
-      </div>
-      <p class="subtle">« Exporter » permet les PDF et CSV de la rubrique, jamais les sauvegardes complètes, qui ont leur propre case ci-dessous.</p>
-      <fieldset><legend>Actions complémentaires</legend><div class="permission-grid">${rightActions.map(([key, label]) =>
-        `<label class="check-line${can(key) ? "" : " locked"}"><input type="checkbox" name="rights" value="${key}" ${has(key) ? "checked" : ""} ${can(key) ? "" : "disabled"}> ${e(label)}</label>`).join("")}</div></fieldset>
+      <label class="field"><span>Groupe de droits</span><select name="group_id"><option value="">Aucun · droits personnalisés</option>
+        ${rightGroups.map((group) => `<option value="${e(group.id)}" ${group.id === current?.id ? "selected" : ""} ${usable(group) ? "" : "disabled"}>${e(group.name)}</option>`).join("")}</select>
+        <small id="group-hint"></small></label>
+      <div class="rights-zone stack">${rightsMatrix(row?.rights ?? [])}</div>
     </div>`, row ? "Enregistrer" : "Créer le compte", (form) => {
       const fields = new FormData(form);
       const data = { name:fields.get("name"), username:fields.get("username"), password:fields.get("password") };
       data.admin = Boolean(form.elements.admin?.checked);
-      data.rights = [...rightAreas.map((_, area) => fields.get("area-" + area)).filter(Boolean), ...fields.getAll("rights")];
+      data.group_id = form.elements.group_id.value;
+      data.rights = matrix.read();
       return gestion("comptes" + (row ? "/" + row.id : ""), row ? "PATCH" : "POST", data);
     }, {
       success:row ? "Compte mis à jour." : "Compte créé.", refresh:async () => {
@@ -1214,37 +1259,37 @@ function accountDialog(row) {
       ready(form) {
         form.closest(".dialog")?.classList.add("dialog-wide");
         const custom = $("#custom-rights", form);
-        const profile = form.elements.profile;
+        const select = form.elements.group_id;
+        matrix = bindRightsMatrix(form);
         const sync = () => { custom.hidden = Boolean(form.elements.admin?.checked); };
+        // Un groupe choisi impose ses droits ; revenir à « droits personnalisés » part des droits du groupe.
+        const follow = () => {
+          const group = rightGroups.find((entry) => entry.id === select.value);
+          if (group) { matrix.freeze(true); matrix.fill(group.rights); } else matrix.freeze(false);
+          $("#group-hint", form).textContent = group
+            ? `Les droits suivent le groupe « ${group.name} » : modifiez le groupe pour changer les accès de tous ses membres.`
+            : "Cochez les droits de ce compte, ou choisissez un groupe pour lui donner les mêmes accès qu’à d’autres comptes.";
+        };
         form.elements.admin?.addEventListener("change", sync);
-        profile.addEventListener("change", () => {
-          const chosen = profiles[profile.value];
-          if (!chosen) return;
-          rightAreas.forEach(([, view, manage], area) => {
-            const value = manage && chosen.includes(manage) ? manage : chosen.includes(view) ? view : "";
-            const input = form.querySelector(`input[name="area-${area}"][value="${value}"]`);
-            if (input && !input.disabled) input.checked = true;
-          });
-          for (const input of $$('.permission-grid input[name="rights"]', form)) if (!input.disabled) input.checked = chosen.includes(input.value);
-          syncExports();
-          for (const [, , , , exportKey] of rightAreas) {
-            const box = exportKey && form.querySelector(`input[name="rights"][value="${exportKey}"]`);
-            if (box && !box.disabled) box.checked = chosen.includes(exportKey);
-          }
-        });
-        // L’export n’a de sens qu’avec un accès à la rubrique : la case se désactive sur « Aucun ».
-        const syncExports = () => rightAreas.forEach(([, , , , exportKey], area) => {
-          const box = exportKey && form.querySelector(`input[name="rights"][value="${exportKey}"]`);
-          if (!box) return;
-          const none = !form.querySelector(`input[name="area-${area}"]:checked`)?.value;
-          box.disabled = none || !can(exportKey);
-          if (none) box.checked = false;
-          box.closest(".right-export").classList.toggle("off", none);
-        });
-        for (const input of $$('input[type=radio]', form)) input.addEventListener("change", syncExports);
-        syncExports();
-        for (const input of $$('input[type=radio], input[name="rights"]', form)) input.addEventListener("change", () => { profile.value = ""; });
+        select.addEventListener("change", follow);
+        follow();
         sync();
+      },
+    });
+}
+function rightGroupDialog(group) {
+  let matrix;
+  dialogForm(group ? "Modifier le groupe de droits" : "Nouveau groupe de droits", `
+    <label class="field"><span>Nom du groupe</span><input name="name" value="${e(group?.name)}" maxlength="60" placeholder="Ex. Direction, Vie scolaire, Enseignants" required></label>
+    ${group?.members ? `<div class="notice">${icon("info")}<span>Les droits enregistrés s’appliquent aussitôt ${group.members > 1 ? `aux <strong>${group.members} comptes</strong>` : "au <strong>compte</strong>"} de ce groupe.</span></div>` : ""}
+    <div class="rights-zone stack">${rightsMatrix(group?.rights ?? [])}</div>`, group ? "Enregistrer" : "Créer le groupe", (form) => {
+      const rights = matrix.read();
+      return gestion("groupes-droits" + (group ? "/" + group.id : ""), group ? "PATCH" : "POST", { name:form.elements.name.value, rights });
+    }, {
+      success:group ? "Groupe de droits mis à jour." : "Groupe de droits créé.",
+      ready(form) {
+        form.closest(".dialog")?.classList.add("dialog-wide");
+        matrix = bindRightsMatrix(form);
       },
     });
 }
@@ -1284,6 +1329,11 @@ function actionHandler(event) {
   if (action === "student-new" || (action === "student-edit" && record)) studentDialog(record);
   if (action === "class-new" || (action === "class-edit" && classRow)) classDialog(classRow);
   if (action === "account-new" || (action === "account-edit" && record)) accountDialog(record);
+  const rightGroup = rightGroups.find((entry) => entry.id === id);
+  if (action === "right-group-new" || (action === "right-group-edit" && rightGroup)) rightGroupDialog(rightGroup);
+  if (action === "right-group-delete" && rightGroup) confirmDialog("Supprimer le groupe de droits",
+    rightGroup.members ? `Les comptes du groupe « ${rightGroup.name} » gardent leurs droits actuels, en droits personnalisés.` : `Le groupe « ${rightGroup.name} » sera supprimé.`,
+    "Supprimer", () => gestion("groupes-droits/" + id, "DELETE"), "Groupe de droits supprimé.");
   if (action === "exclude-new" || (action === "exclude-visit" && record)) exclusionDialog(record);
   if (action === "student-restore" && record) confirmDialog("Réactiver la fiche élève", `${record.first_name} ${record.last_name} pourra à nouveau utiliser son code CDI.`, "Réactiver", () => gestion("eleves/" + id, "PATCH", { ...record, reactivate:true }), "Fiche réactivée.", fetchStudents, false);
   if (action === "student-delete" && record) confirmDialog("Retirer l’élève", `${record.first_name} ${record.last_name} ne pourra plus pointer à la borne. Sa présence en cours prendra fin.`, "Retirer", () => gestion("eleves/" + id, "DELETE"), "Élève retiré de la borne.", fetchStudents);

@@ -735,6 +735,9 @@ button.cal-slot:hover .cal-resize::after,.cal-slot.resizing .cal-resize::after{o
 .right-export input:checked+span::before{background:currentColor}
 .right-export input:focus-visible+span{outline:3px solid #5571e8;outline-offset:2px}
 .right-export.locked,.right-export.off{cursor:not-allowed;opacity:.4}
+/* Compte rattaché à un groupe de droits : tableau en lecture seule. */
+.rights-follow .right-level,.rights-follow .right-export,.rights-follow .check-line{cursor:default}
+.rights-follow .right-level input:not(:checked)+span,.rights-follow .right-export input:not(:checked)+span,.rights-follow .check-line:has(input:not(:checked)){opacity:.55}
 .read-only-pill{display:inline-flex;align-items:center;gap:6px;background:var(--pale);color:var(--blue);padding:6px 10px}
 .read-only-pill .icon{width:16px;height:16px}
 @media(max-width:620px){
@@ -1075,6 +1078,7 @@ tr.is-selected td{background:var(--pale)}
 .bulk-bar strong{font-size:.9rem}
 .bulk-bar .button-row{margin-right:auto}
 .table-note{margin:10px 18px 14px}
+.table-panel+.table-panel{margin-top:20px}
 /* v1.21 · Import unifié */
 .import-kinds{border:0;padding:0;margin:0}
 .import-kinds legend{font-weight:750;margin-bottom:7px}

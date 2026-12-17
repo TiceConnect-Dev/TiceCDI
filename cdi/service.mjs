@@ -9,6 +9,7 @@ import { exportBackup, inspectBackup, maxBackupBytes, restoreBackup } from "./ba
 import { occupancy, seatsSql } from "./capacity.mjs";
 import { changeCall, changeCompanions, changeGroup, finishSession, groupStaff, groups, members, roster, sessionDetail, sessionsList, startSession } from "./school.mjs";
 import { bulkApi, importLog } from "./bulk.mjs";
+import { chosenGroup, linkStatements, rightGroupsApi } from "./rights.mjs";
 import { archiveRows, rollover, years } from "./school-year.mjs";
 import { createSlots, duplicateWeek, removeSlots, updateSlots, hourLength as HOUR, kioskClosure, normalizeHours, openingHours, parisClock, parisMidnight, presenceDeadline, saveOpeningHours, shiftDay, validDay, weekday, weekPlanning } from "./calendar.mjs";
 import { classRoster, groupArrival } from "./operations.mjs";
@@ -566,6 +567,8 @@ async function dispatch(request, env, options) {
   if (staff) return staff;
   const bulk = await bulkApi({ m, me, path, method, request, clock, json, fail, payload });
   if (bulk) return bulk;
+  const rightGroups = await rightGroupsApi({ m, me, path, method, request, json, fail, payload, RIGHTS, helpers:{ label, normalize, id } });
+  if (rightGroups) return rightGroups;
   if (path==="/api/gestion/borne/activation" && method==="POST") {
     need("borne");
     const data=request.headers.get("content-type")?.startsWith("application/json") ? await payload(request) : {};
@@ -1041,8 +1044,9 @@ async function dispatch(request, env, options) {
   }
   if (resource === "comptes") {
     need("comptes", "comptes_voir");
-    if (method === "GET" && !itemId) return json({ rows: (await m.list(`SELECT a.*,EXISTS(SELECT 1 FROM account_mfa f WHERE f.account_id=a.id AND f.secret IS NOT NULL) AS mfa
-      FROM accounts a ORDER BY a.admin DESC,a.name`)).map((row) => ({ ...publicAccount(row), mfa: Boolean(row.mfa) })) });
+    if (method === "GET" && !itemId) return json({ rows: (await m.list(`SELECT a.*,EXISTS(SELECT 1 FROM account_mfa f WHERE f.account_id=a.id AND f.secret IS NOT NULL) AS mfa,
+      CASE WHEN a.admin=0 THEN l.group_id END AS group_id FROM accounts a LEFT JOIN account_groups l ON l.account_id=a.id ORDER BY a.admin DESC,a.name`))
+      .map((row) => ({ ...publicAccount(row), mfa: Boolean(row.mfa), group_id: row.group_id ?? null })) });
     need("comptes");
     const target = itemId ? await m.one("SELECT * FROM accounts WHERE id=?", itemId) : null;
     if (itemId && !target) fail(404, "Compte introuvable.");
@@ -1063,7 +1067,9 @@ async function dispatch(request, env, options) {
       const admin = data.admin === true;
       if (admin && !me.admin) fail(403, "Seul un administrateur peut accorder l’accès complet.");
       if (target?.id === me.id && (Boolean(target.admin) !== admin || !admin)) fail(409, "Vos propres droits sont protégés.");
-      const rights = RIGHTS.filter((right) => Array.isArray(data.rights) && data.rights.includes(right));
+      // Compte rattaché à un groupe de droits : ses droits sont ceux du groupe.
+      const group = admin ? null : await chosenGroup(m, data.group_id, fail);
+      const rights = group ? group.rights : RIGHTS.filter((right) => Array.isArray(data.rights) && data.rights.includes(right));
       if (!admin && !rights.length) fail(400, "Sélectionnez au moins un droit.");
       if (!me.admin && rights.some((right) => !me.rights.includes(right))) fail(403, "Vous ne pouvez accorder que vos propres droits.");
       if (await m.one("SELECT id FROM accounts WHERE username=? AND id<>?", login, itemId ?? "")) fail(409, "Cet identifiant est déjà utilisé.");
@@ -1073,13 +1079,18 @@ async function dispatch(request, env, options) {
           WHERE id=? AND (admin=0 OR ?=1 OR (SELECT count(*) FROM accounts WHERE admin=1)>1)`,
           login, name, secret, JSON.stringify(rights), Number(admin), target.id, Number(admin))];
         actions.push(audit(m,me,"confidentialite","Modification d’un compte ou de ses droits","Comptes",null,null,true));
+        actions.push(...linkStatements(m, target.id, group?.id));
         if (secret !== target.secret) actions.push(m.stmt("DELETE FROM sessions WHERE account_id=?", target.id));
         if (!changes((await m.batch(actions))[0])) fail(409, "Au moins un compte administrateur doit rester actif.");
         if (secret !== target.secret && me.id === target.id) return openSession(m, request, target.id, client);
-      } else await m.batch([
-        m.stmt("INSERT INTO accounts VALUES (?,?,?,?,?,?)", id(), login, name, secret, JSON.stringify(rights), Number(admin)),
-        audit(m,me,"confidentialite","Création d’un compte","Comptes",null,null),
-      ]);
+      } else {
+        const accountId = id();
+        await m.batch([
+          m.stmt("INSERT INTO accounts VALUES (?,?,?,?,?,?)", accountId, login, name, secret, JSON.stringify(rights), Number(admin)),
+          ...linkStatements(m, accountId, group?.id),
+          audit(m,me,"confidentialite","Création d’un compte","Comptes",null,null),
+        ]);
+      }
       return json({ ok: true });
     }
   }

@@ -351,8 +351,9 @@ function accountsResource(Store $db, string $method, ?string $id, array $me, int
 {
     need($me, 'comptes', 'comptes_voir');
     if ($method === 'GET' && $id === null) {
-        $rows = $db->all('SELECT a.*,EXISTS(SELECT 1 FROM account_mfa f WHERE f.account_id=a.id AND f.secret IS NOT NULL) AS mfa FROM accounts a ORDER BY a.admin DESC,a.name');
-        return ['rows' => array_map(static fn ($row) => publicAccount($row) + ['mfa' => (bool) $row['mfa']], $rows)];
+        $rows = $db->all('SELECT a.*,EXISTS(SELECT 1 FROM account_mfa f WHERE f.account_id=a.id AND f.secret IS NOT NULL) AS mfa,
+            CASE WHEN a.admin=0 THEN l.group_id END AS group_id FROM accounts a LEFT JOIN account_groups l ON l.account_id=a.id ORDER BY a.admin DESC,a.name');
+        return ['rows' => array_map(static fn ($row) => publicAccount($row) + ['mfa' => (bool) $row['mfa'], 'group_id' => $row['group_id']], $rows)];
     }
     need($me, 'comptes');
     $target = $id === null ? null : $db->one('SELECT * FROM accounts WHERE id=?', $id);
@@ -384,8 +385,10 @@ function accountsResource(Store $db, string $method, ?string $id, array $me, int
         if ($id === $me['id'] && !$admin) {
             fail(409, 'Vos propres droits sont protégés.');
         }
+        // Compte rattaché à un groupe de droits : ses droits sont ceux du groupe.
+        $group = $admin ? null : chosenRightGroup($db, $data['group_id'] ?? null);
         $received = is_array($data['rights'] ?? null) ? $data['rights'] : [];
-        $rights = array_values(array_filter(RIGHTS, static fn ($right) => in_array($right, $received, true)));
+        $rights = $group ? $group['rights'] : array_values(array_filter(RIGHTS, static fn ($right) => in_array($right, $received, true)));
         if (!$admin && !$rights) {
             fail(400, 'Sélectionnez au moins un droit.');
         }
@@ -398,7 +401,9 @@ function accountsResource(Store $db, string $method, ?string $id, array $me, int
         $password = $data['password'] ?? '';
         $secret = !$target || $password !== '' ? passwordSecret(newPassword($password)) : $target['secret'];
         if (!$target) {
-            $db->run('INSERT INTO accounts VALUES (?,?,?,?,?,?)', uid(), $login, $name, $secret, jsonData($rights), $admin);
+            $accountId = uid();
+            $db->run('INSERT INTO accounts VALUES (?,?,?,?,?,?)', $accountId, $login, $name, $secret, jsonData($rights), $admin);
+            linkAccountGroup($db, $accountId, $group['id'] ?? null);
             audit($db, $me, 'confidentialite', 'Création d’un compte', 'Comptes', null, null);
             return ['ok' => true];
         }
@@ -407,6 +412,7 @@ function accountsResource(Store $db, string $method, ?string $id, array $me, int
             $login, $name, $secret, jsonData($rights), $admin, $id, $admin)) {
             fail(409, 'Au moins un compte administrateur doit rester actif.');
         }
+        linkAccountGroup($db, $id, $group['id'] ?? null);
         audit($db, $me, 'confidentialite', 'Modification d’un compte ou de ses droits', 'Comptes', null, null);
         if ($secret !== $target['secret']) {
             $db->run('DELETE FROM sessions WHERE account_id=?', $id);
