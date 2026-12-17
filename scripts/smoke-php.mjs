@@ -983,6 +983,68 @@ async function viewRightsTest(host) {
   await host.post("/gestion/comptes",{username:"interdit."+host.kind,name:"Interdit",password:pass,admin:false,rights:["dossiers_voir"]},reader,403);
 }
 
+// Groupes de droits (v1.23) : un compte suit son groupe, modifier le groupe change ses droits aussitôt.
+async function rightGroupsTest(host) {
+  const pass="Mot de passe groupe 2026 test";
+  const groups=async(session)=>(await host.get("/gestion/groupes-droits",session)).rows;
+  const direction=(await groups()).find(row=>row.id==="groupe-direction");
+  assert.ok(direction && direction.rights.includes("journal"),JSON.stringify(direction));
+  await host.post("/gestion/comptes",{username:"direction."+host.kind,name:"Principal",password:pass,admin:false,group_id:direction.id,rights:["sauvegarde"]});
+  const account=async()=>(await host.get("/gestion/comptes")).rows.find(row=>row.username==="direction."+host.kind);
+  let row=await account();
+  assert.equal(row.group_id,direction.id);
+  assert.deepEqual(row.rights.sort(),[...direction.rights].sort());
+  const principal=await host.login("direction."+host.kind,pass);
+  await host.get("/gestion/journal",principal);
+  // Retirer le journal au groupe le retire aussitôt à ses membres, sans nouvelle connexion.
+  const fewer=direction.rights.filter(right=>right!=="journal");
+  assert.equal((await host.patch("/gestion/groupes-droits/"+direction.id,{name:"Direction",rights:fewer})).members,1);
+  await host.get("/gestion/journal",principal,403);
+  assert.deepEqual((await account()).rights.sort(),[...fewer].sort());
+  assert.equal((await groups()).find(group=>group.id===direction.id).members,1);
+  await host.post("/gestion/groupes-droits",{name:" DIRECTION ",rights:["presence"]},host.admin,409);
+  await host.post("/gestion/groupes-droits",{name:"Vide",rights:[]},host.admin,400);
+  await host.post("/gestion/comptes",{username:"perdu."+host.kind,name:"Perdu",password:pass,admin:false,group_id:"groupe-inconnu"},host.admin,400);
+  // Un gestionnaire de comptes non administrateur reste limité à ses propres droits.
+  await host.post("/gestion/comptes",{username:"chef."+host.kind,name:"Chef",password:pass,admin:false,rights:["comptes","presence","planning_voir"]});
+  const chef=await host.login("chef."+host.kind,pass);
+  await host.get("/gestion/groupes-droits",chef);
+  await host.patch("/gestion/groupes-droits/"+direction.id,{name:"Direction",rights:["presence"]},chef,403);
+  await host.post("/gestion/groupes-droits",{name:"Trop",rights:["presence","sauvegarde"]},chef,403);
+  const created=await host.post("/gestion/groupes-droits",{name:"Accueil "+host.kind,rights:["presence"]},chef);
+  await host.post("/gestion/comptes",{username:"accueil."+host.kind,name:"Accueil",password:pass,admin:false,group_id:created.id},chef);
+  await host.post("/gestion/comptes",{username:"interdit2."+host.kind,name:"Interdit",password:pass,admin:false,group_id:direction.id},chef,403);
+  // Le chef rejoint son groupe : il ne peut plus en changer les droits.
+  const chefId=(await host.get("/gestion/comptes")).rows.find(entry=>entry.username==="chef."+host.kind).id;
+  const shared=await host.post("/gestion/groupes-droits",{name:"Chefs "+host.kind,rights:["comptes","presence","planning_voir"]});
+  await host.patch("/gestion/comptes/"+chefId,{username:"chef."+host.kind,name:"Chef",admin:false,group_id:shared.id});
+  await host.patch("/gestion/groupes-droits/"+shared.id,{name:"Chefs "+host.kind,rights:["comptes","presence"]},chef,409);
+  await host.patch("/gestion/groupes-droits/"+shared.id,{name:"Chefs du CDI "+host.kind,rights:["comptes","presence","planning_voir"]},chef);
+  // Revenir aux droits personnalisés, puis supprimer le groupe : les membres gardent leurs droits.
+  await host.patch("/gestion/comptes/"+row.id,{username:row.username,name:row.name,admin:false,group_id:"",rights:["presence"]});
+  row=await account();
+  assert.equal(row.group_id,null);
+  assert.deepEqual(row.rights,["presence"]);
+  await host.call("/gestion/groupes-droits/"+shared.id,{method:"DELETE"});
+  const chefRow=(await host.get("/gestion/comptes")).rows.find(entry=>entry.id===chefId);
+  assert.equal(chefRow.group_id,null);
+  assert.deepEqual(chefRow.rights.sort(),["comptes","planning_voir","presence"]);
+  assert.ok((await host.get("/gestion/journal")).rows.some(entry=>entry.action==="Modification d’un groupe de droits"));
+}
+
+// Migration 0020 : les modèles deviennent des groupes et les comptes restés identiques à un modèle le rejoignent.
+function rightGroupsMigration() {
+  const db=new DatabaseSync(":memory:");
+  db.exec("CREATE TABLE accounts (id TEXT PRIMARY KEY, username TEXT, name TEXT, secret TEXT, permissions TEXT, admin INTEGER)");
+  const add=db.prepare("INSERT INTO accounts VALUES (?,?,?,?,?,?)");
+  add.run("dir","dir","Direction","x",JSON.stringify(["presence","planning_voir","export_planning","seances_voir","export_appel","exclusions_voir","eleves_voir","classes_voir","groupes_voir","reglages_voir","statistiques","export_statistiques","journal","comptes_voir"]),0);
+  add.run("autre","autre","Autre","x",JSON.stringify(["presence","planning_voir","exclusions_voir"]),0);
+  add.run("admin","admin","Admin","x","[]",1);
+  db.exec(readFileSync("drizzle/0020_right_groups.sql","utf8"));
+  assert.equal(db.prepare("SELECT count(*) AS n FROM right_groups").get().n,5);
+  assert.deepEqual(db.prepare("SELECT account_id,group_id FROM account_groups").all().map(row=>({...row})),[{account_id:"dir",group_id:"groupe-direction"}]);
+}
+
 // Migration 0009 : les anciens droits « export » et « donnees » sont répartis sans perte.
 function legacyRightsMigration() {
   const db=new DatabaseSync(":memory:");
@@ -1041,6 +1103,7 @@ try {
     execFileSync(process.execPath,["--check","--input-type=module"],{input:readFileSync(join("public/cdi",file))});
   exactExpiry();
   legacyRightsMigration();
+  rightGroupsMigration();
   await migration();
   assert.deepEqual(csvRows("Nom;Prénom;Classe;Identifiant interne;INE;Mail\nNom;Prénom;5A;REF;NE PAS GARDER;mail"),[
     {last_name:"Nom",first_name:"Prénom",class_name:"5A",external_id:"REF"},
@@ -1053,6 +1116,7 @@ try {
   await kioskCodeTest(node); await kioskCodeTest(phpHost);
   await kioskLinkTest(node); await kioskLinkTest(phpHost);
   await viewRightsTest(node); await viewRightsTest(phpHost);
+  await rightGroupsTest(node); await rightGroupsTest(phpHost);
   await seriesTest(node); await seriesTest(phpHost);
   await staffTest(node); await staffTest(phpHost);
   await bulkTest(node); await bulkTest(phpHost);
@@ -1067,7 +1131,7 @@ try {
   await recoveryHost.get("/gestion/dossier/"+n.id, recoveryHost.admin,404);
   assert.equal((await recoveryHost.get(n.stats)).visits,6);
   await verifyLayout([node,phpHost]);
-  console.log("OK · Node et PHP HTTP, migration, activation, rôles, échéances, purge et totaux, restauration, notices, licence, logos, en-têtes de sécurité, double authentification, sessions, connexion ENT, règles de connexion, postes de borne, activation par code, lien de borne, recherche par nom, profs et personnels, analyse détaillée, suppression de classe, droits de consultation et d’export, groupes Pronote, corbeille, actions groupées, journal et annulation des imports, créneaux répétés.");
+  console.log("OK · Node et PHP HTTP, migration, activation, rôles, échéances, purge et totaux, restauration, notices, licence, logos, en-têtes de sécurité, double authentification, sessions, connexion ENT, règles de connexion, postes de borne, activation par code, lien de borne, recherche par nom, profs et personnels, analyse détaillée, suppression de classe, droits de consultation et d’export, groupes Pronote, corbeille, actions groupées, journal et annulation des imports, créneaux répétés, groupes de droits.");
 } catch(error){
   console.error(output);
   throw error;

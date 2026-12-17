@@ -1,5 +1,12 @@
 # Journal des versions
 
+## v1.23.0 · Groupes de droits
+
+- **Groupes de droits** (Administration → Comptes et droits) : créez des groupes (Direction, Vie scolaire, Enseignants…) avec leur tableau de droits, puis rattachez-y des comptes. Modifier un groupe change **aussitôt** les accès de tous ses membres, sans reconnexion ; le nombre de comptes de chaque groupe est affiché.
+- Dans la fiche d’un compte, le choix **Groupe de droits** remplace les modèles : le tableau suit alors le groupe en lecture seule ; revenir à « droits personnalisés » part des droits du groupe.
+- Les anciens modèles deviennent cinq groupes modifiables (migration `0020_right_groups.sql`) ; un compte créé avec un modèle et resté identique rejoint le groupe correspondant.
+- Supprimer un groupe ne retire aucun droit : ses comptes passent en droits personnalisés. Un gestionnaire de comptes non administrateur ne crée et ne modifie que des groupes limités à ses propres droits, et ne peut pas changer les droits d’un groupe dont il fait partie. Créations, modifications et suppressions de groupes sont tracées au journal (avant / après).
+
 ## v1.22.0 · Planning du jour et gestion du planning
 
 - **En direct · Planning du jour** refait : état actuel pour les élèves (ouvert, créneau en cours, fermé aux élèves, fermé) avec l’heure du prochain changement, frise graduée heure par heure (horaires d’ouverture, heures hachurées hors ouverture, créneaux nommés, cadenas « élèves refusés », heure actuelle), agenda des créneaux avec statut Terminé / En cours (temps restant et barre d’avancement) / Dans X min. Boutons **Planning de la semaine** et **Créneau** (nouveau créneau à l’heure actuelle).

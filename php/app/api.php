@@ -256,6 +256,10 @@ function managementResource(Store $db, string $path, string $method, int $clock)
     if ($bulk !== null) {
         return $bulk;
     }
+    $rightGroups = rightGroupsResource($db, $path, $method, $me);
+    if ($rightGroups !== null) {
+        return $rightGroups;
+    }
     if ($path === '/api/gestion/borne/activation' && in_array($method, ['POST','DELETE'], true)) {
         need($me, 'borne');
         if ($method === 'POST') {
